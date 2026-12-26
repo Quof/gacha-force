@@ -333,7 +333,7 @@ std::pair<uint32_t, uint32_t> window_size(const Settings& s) {
   if (SDL_WasInit(SDL_INIT_VIDEO) || SDL_InitSubSystem(SDL_INIT_VIDEO)) {
     const SDL_DisplayID display = g_app.window ? SDL_GetDisplayForWindow(g_app.window) : SDL_GetPrimaryDisplay();
     if (SDL_GetDisplayUsableBounds(display, &room) && room.w > 0 && room.h > 0)
-      height = std::min({height, double(room.h - 40), room.w / shape});
+      height = std::min({height, double(room.h - 80), (room.w - 16) / shape});
   }
   return {uint32_t(height * shape + 0.5), uint32_t(height + 0.5)};
 }
@@ -360,6 +360,7 @@ void App::apply_display() {
       SDL_RestoreWindow(window);
     const auto [width, height] = window_size(settings);
     VISetWindowSize(width, height);
+    VICenterWindow();  // growing from where it was could leave the title bar off the screen
     last_height = settings.window_height;
   }
   last_wide = settings.widescreen;
@@ -539,6 +540,8 @@ int run(int argc, char* argv[]) {
   config.vsync = fast_until <= 0 && settings.vsync;
   config.emulateXfb = true;  // the game shows its copy to the XFB (GXCopyDisp)
   std::tie(config.windowWidth, config.windowHeight) = window_size(settings);
+  // In the middle: at 0, 0 the title bar would be above the top of the screen, out of reach.
+  config.windowPosX = config.windowPosY = int32_t(SDL_WINDOWPOS_CENTERED);
   config.imGuiInitCallback = [](const AuroraWindowSize*) { menu_initialize(g_app); };
   const AuroraInfo info = aurora_initialize(argc, argv, &config);
   app.window = info.window;

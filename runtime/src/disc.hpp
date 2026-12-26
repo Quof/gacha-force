@@ -1,4 +1,4 @@
-// Disco del jugador leído con nod (docs/RUNTIME-NATIVO.md, 17). Solo GameCube, solo GG4E08.
+// Disco del jugador leído con nod (docs/RUNTIME-NATIVO.md, 17): GG4E08 (USA) o GG4J08 (Japan).
 #pragma once
 
 #include <cstddef>
@@ -11,7 +11,6 @@ struct NodHandle;
 
 namespace gatcha {
 
-inline constexpr char kDiscId[] = "GG4E08";
 
 class Disc {
 public:
@@ -20,7 +19,7 @@ public:
   Disc& operator=(const Disc&) = delete;
   ~Disc();
 
-  // Abre la imagen (ISO, RVZ, GCZ… lo que lea nod) y comprueba que es GG4E08.
+  // Abre la imagen (ISO, RVZ, GCZ… lo que lea nod) y comprueba que es Gotcha Force.
   // Devuelve false con el motivo en `error`.
   bool open(const std::string& path, std::string& error);
 
@@ -39,11 +38,19 @@ public:
   std::string name_at(uint64_t offset) const;
   uint64_t file_start(uint64_t offset) const;
 
-private:
   struct FstFile {
     uint32_t start, size;
     std::string name;
   };
+  // A file of the disc by name, or nullptr.
+  const FstFile* file(const std::string& name) const {
+    for (const FstFile& f : files_)
+      if (f.name == name)
+        return &f;
+    return nullptr;
+  }
+
+private:
   const FstFile* file_at(uint64_t offset) const;
   std::vector<FstFile> files_;
 

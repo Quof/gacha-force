@@ -34,6 +34,9 @@ struct Frame {
   uint16_t threshold = 0;   // compresor: nivel que lo dispara
   uint16_t release = 0;     // ciclos que tarda en soltar
   uint32_t ramps = 0;       // tabla de rampas (en los datos del DOL)
+  // Volume chosen by the player, 0x8000 = 100 %. Streams (music and voices) are PCM; the effects are
+  // ADPCM samples.
+  int32_t stream_gain = 0x8000, effect_gain = 0x8000;
 };
 
 // Lo que el juego puede pedir y aquí no está hecho (Dolphin tampoco hace los retardos).

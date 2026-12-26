@@ -66,9 +66,9 @@ bool Disc::open(const std::string& path, std::string& error) {
     error = "faltan datos de la partición (boot.bin, bi2.bin, main.dol o fst.bin)";
     return false;
   }
-  if (std::memcmp(boot_.data(), kDiscId, 6) != 0) {
-    error = "el disco es " + std::string(reinterpret_cast<const char*>(boot_.data()), 6) +
-            ", no Gotcha Force (" + kDiscId + ")";
+  if (std::memcmp(boot_.data(), "GG4E08", 6) != 0 && std::memcmp(boot_.data(), "GG4J08", 6) != 0) {
+    error = "this is another game (" + std::string(reinterpret_cast<const char*>(boot_.data()), 6) +
+            "), not Gotcha Force USA (GG4E08) or Japan (GG4J08)";
     return false;
   }
   return true;

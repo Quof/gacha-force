@@ -28,6 +28,13 @@ Thumbs.db
 *.sfd
 *.bnr
 *.elf
+*.gfpack
+*.raw
+*.tpl
+
+# Game code translated on the player's machine
+code-en.*
+code-ja.*
 
 # Release montada por make dist
 dist/

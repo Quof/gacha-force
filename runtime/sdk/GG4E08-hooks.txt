@@ -2,6 +2,8 @@
 # Generado por tools/sdkmap/hooks.py desde docs/SDK-GG4E08.md: solo estado C,
 # más las sustituciones aprobadas en 17.2. No editar a mano.
 # DIRECCIÓN NOMBRE PASO
+# Step 9: memory card (runtime/src/sdk/card.cpp), vibration (pad.cpp), SRAM (os.cpp) and camera
+# (gx.cpp), added by hand.
 801FF59C __OSGetDIConfig 3
 801FF5DC OSInitAlarm 4
 801FF628 OSCreateAlarm 4
@@ -33,6 +35,7 @@
 802050A4 __OSInitSram 3
 802051E0 __OSLockSram 3
 8020523C __OSLockSramEx 3
+80205298 UnlockSram 9
 802055F8 __OSUnlockSramEx 3
 8020562C __OSReadROM 3
 80207040 OSGetTime 4
@@ -73,6 +76,8 @@
 8020A898 SIGetType 3
 8020AA5C SIGetTypeAsync 3
 8020ADEC SIRefreshSamplingRate 3
+8020B8EC C_MTXPerspective 9
+8020B9BC C_MTXOrtho 9
 8020CEF8 DVDConvertPathToEntrynum 5
 8020D1EC DVDOpen 5
 8020D2B4 DVDClose 5
@@ -98,6 +103,7 @@
 8021254C VIGetTvFormat 6
 802125B4 VIGetDTVStatus 6
 8021379C PADRead 6
+80213B48 PADControlMotor 9
 80214634 AIInitDMA 8
 802146BC AIStartDMA 8
 802146D4 AISetStreamPlayState 8
@@ -127,6 +133,11 @@
 8021C678 DSPInit 8
 8021C744 DSPAddTask 8
 8021C7B4 DSPAssertTask 8
+8021DC60 __CARDReadSegment 9
+8021DD94 __CARDWritePage 9
+8021DEB0 __CARDEraseSector 9
+80220F58 CARDProbeEx 9
+8022161C CARDMountAsync 9
 80224094 GXInit 7
 80225378 GXSetCPUFifo 7
 802254A0 GXSetGPFifo 7

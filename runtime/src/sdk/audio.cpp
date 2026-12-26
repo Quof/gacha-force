@@ -1,6 +1,7 @@
 // Audio (docs/RUNTIME-NATIVO.md 17.4 y 17.15): AI, DSP, AX y ARAM sustituidos a nivel de función. No
 // hay DSP: las funciones guardan en la RAM del juego lo mismo que el original y no tocan el hardware.
 // AX sigue traducido salvo su ciclo de 5 ms (__AXOutNewFrame), que mezcla en nativo (src/ax/mixer).
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include <cinttypes>
@@ -12,13 +13,13 @@
 namespace gatcha::sdk {
 namespace {
 
-uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(offset); }
+uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(region::small(offset)); }
 
-constexpr uint32_t kOSRegisterVersion = 0x801FF5B0u;     // salto de 8021C6B4
-constexpr uint32_t kOSDisableInterrupts = 0x802037B4u;   // salto de 8021C6B8
-constexpr uint32_t kOSRestoreInterrupts = 0x802037DCu;   // salto de 8021C724
-constexpr uint32_t kOSSetInterruptHandler = 0x80203800u; // salto de 8021C6CC
-constexpr uint32_t kOSUnmaskInterrupts = 0x80203C04u;    // salto de 8021C6D4
+constexpr uint32_t kOSRegisterVersion = GA(0x801FF5B0u);     // salto de 8021C6B4
+constexpr uint32_t kOSDisableInterrupts = GA(0x802037B4u);   // salto de 8021C6B8
+constexpr uint32_t kOSRestoreInterrupts = GA(0x802037DCu);   // salto de 8021C724
+constexpr uint32_t kOSSetInterruptHandler = GA(0x80203800u); // salto de 8021C6CC
+constexpr uint32_t kOSUnmaskInterrupts = GA(0x80203C04u);    // salto de 8021C6D4
 
 // void DSPInit(void) — 8021C678.
 // - 8021C67C-8021C6A0: mensaje de depuración (8021C87C) con la fecha de compilación;
@@ -31,13 +32,13 @@ constexpr uint32_t kOSUnmaskInterrupts = 0x80203C04u;    // salto de 8021C6D4
 //   iniciado a 1 (r13-19944).
 // Sin DSP, su interrupción no llega nunca.
 void DSPInit(Guest& g) {
-  constexpr uint32_t kStrings = 0x803AA140u;  // lis r3,-32709; addi r5,r3,-24256 (8021C67C-8021C684)
-  g.call(0x8021C87Cu, {kStrings + 72, kStrings + 104, kStrings + 116});
+  constexpr uint32_t kStrings = GA(0x803AA140u);  // lis r3,-32709; addi r5,r3,-24256 (8021C67C-8021C684)
+  g.call(GA(0x8021C87Cu), {kStrings + 72, kStrings + 104, kStrings + 116});
   if (g.read32(sda(g, -19944)) == 1)
     return;
   g.call(kOSRegisterVersion, {g.read32(sda(g, -22616))});
   const uint32_t level = g.call(kOSDisableInterrupts);
-  g.call(kOSSetInterruptHandler, {7, 0x8021C8CCu});
+  g.call(kOSSetInterruptHandler, {7, GA(0x8021C8CCu)});
   g.call(kOSUnmaskInterrupts, {0x01000000u});
   for (int32_t off : {-19928, -19916, -19924, -19920})
     g.write32(sda(g, off), 0);
@@ -87,9 +88,9 @@ void AIInit(Guest& g) {
   g.write32(sda(g, -20344), 0);
   g.write32(sda(g, -20340), 0);
   g.write32(sda(g, -20336), stack);
-  g.call(kOSSetInterruptHandler, {5, 0x80214BD4u});
+  g.call(kOSSetInterruptHandler, {5, GA(0x80214BD4u)});
   g.call(kOSUnmaskInterrupts, {0x04000000u});
-  g.call(kOSSetInterruptHandler, {8, 0x80214B58u});
+  g.call(kOSSetInterruptHandler, {8, GA(0x80214B58u)});
   g.call(kOSUnmaskInterrupts, {0x00800000u});
   g.write32(sda(g, -20328), 1);
 }
@@ -141,7 +142,7 @@ void ARInit(Guest& g) {
   g.call(kOSRegisterVersion, {g.read32(sda(g, -22656))});
   const uint32_t level = g.call(kOSDisableInterrupts);
   g.write32(sda(g, -20280), 0);
-  g.call(kOSSetInterruptHandler, {6, 0x80215190u});
+  g.call(kOSSetInterruptHandler, {6, GA(0x80215190u)});
   g.call(kOSUnmaskInterrupts, {0x02000000u});
   g.write32(sda(g, -20260), entries);
   g.write32(sda(g, -20264), 0x4000);
@@ -173,7 +174,7 @@ void DSPCheckMailFromDSP(Guest& g) { g.cpu().gpr[3] = 0; }
 void DSPReadMailFromDSP(Guest& g) { g.stop("DSPReadMailFromDSP sin correo del DSP (no hay DSP)"); }
 void DSPSendMailToDSP(Guest&) {}
 
-constexpr uint32_t kDspInsertTask = 0x8021D01Cu;  // salto de 8021C768
+constexpr uint32_t kDspInsertTask = GA(0x8021D01Cu);  // salto de 8021C768
 
 // DSPTaskInfo* DSPAddTask(DSPTaskInfo*) — 8021C744. Con interrupciones desactivadas mete la tarea
 // en la lista (__DSP_insert_task, 8021C768), estado 0 y flags 1 (8021C76C-8021C77C); si es la
@@ -231,26 +232,32 @@ struct AxStats {
 // - 80217EA4-80217EFC: siguiente búfer (r13-0x4E98, de 2 o de 3 según r13-0x4E68) y AIInitDMA;
 // - 80217F00-80217F74: hora final, número de voces y copia del perfil si el juego lo pidió.
 void AXOutNewFrame(Guest& g) {
-  constexpr uint32_t kOutput = 0x803DB100u;  // lis r4,-32706; addi r31,r4,-20224 (80217DDC-80217DEC)
+  constexpr uint32_t kOutput = GA(0x803DB100u);  // lis r4,-32706; addi r31,r4,-20224 (80217DDC-80217DEC)
   constexpr uint32_t kSurround = kOutput + 0x780, kProfile = kOutput + 0x4A50;
   constexpr uint32_t kBlock = 0x280;  // 640 bytes: 5 ms a 32 kHz en estéreo de 16 bits
   auto now_to = [&](uint32_t offset) {
-    const uint32_t hi = g.call(0x80207040u);  // OSGetTime: r3 parte alta, r4 parte baja
+    const uint32_t hi = g.call(GA(0x80207040u));  // OSGetTime: r3 parte alta, r4 parte baja
     g.write32(kProfile + offset, hi);
     g.write32(kProfile + offset + 4, g.cpu().gpr[4]);
   };
   const uint32_t less_cycles = g.cpu().gpr[3];
   now_to(0x00);
-  g.call(0x80219168u, {less_cycles});  // __AXSyncPBs
-  g.call(0x8021855Cu);                 // __AXPrintStudio
+  g.call(GA(0x80219168u), {less_cycles});  // __AXSyncPBs
+  g.call(GA(0x8021855Cu));                 // __AXPrintStudio
 
-  // Lo que el juego puede activar y el mezclador no hace: en desarrollo se para (docs/ROADMAP.md:
-  // antes de la primera release tiene que ser un aviso y seguir sonando sin ese efecto).
+  // What the game may turn on and the mixer does not do: one warning, and the sound goes on without
+  // that effect.
+  static bool warned_mode = false, warned_aux = false, warned_mixer = false;
+  const auto warn = [](bool& warned, const char* what) {
+    if (!warned)
+      std::fprintf(stderr, "[audio] not supported, playing without it: %s\n", what);
+    warned = true;
+  };
   const uint32_t mode = g.read32(sda(g, -0x4EA0));  // AXSetMode (80217DC4)
   if (mode != 0)
-    g.stop(mode == 1 ? "AX: modo Dolby Surround sin hacer" : "AX: modo Dolby Pro Logic II sin hacer");
+    warn(warned_mode, mode == 1 ? "Dolby Surround" : "Dolby Pro Logic II");
   if (g.read32(sda(g, -0x4EE8)) != 0 || g.read32(sda(g, -0x4EE4)) != 0)
-    g.stop("AX: canales auxiliares sin hacer");
+    warn(warned_aux, "auxiliary channels (reverb)");
 
   // El búfer que nombraba la lista del ciclo anterior: el previo a r13-0x4E98 (80217E90-80217EDC;
   // la primera, en __AXOutInit, 802184A8-802184CC).
@@ -258,16 +265,18 @@ void AXOutNewFrame(Guest& g) {
   const uint32_t buffers = three ? 3 : 2, index = g.read32(sda(g, -0x4E98));
   const bool compressor = g.read32(sda(g, -0x4EA4)) != 0;
   ax::Frame frame;
-  frame.studio = g.call(0x80218550u);  // __AXGetStudio
-  frame.voices = g.call(0x802193E0u);  // __AXGetPBs
+  frame.studio = g.call(GA(0x80218550u));  // __AXGetStudio
+  frame.voices = g.call(GA(0x802193E0u));  // __AXGetPBs
   frame.surround = kSurround;
   frame.output = kOutput + (index + buffers - 1) % buffers * kBlock;
   frame.compressor = compressor;       // 80217C40-80217CBC: umbral, pasos y tabla
   frame.threshold = 0x8000;
   frame.release = 10;
-  frame.ramps = 0x803A5C80u;
+  frame.ramps = GA(0x803A5C80u);
+  frame.stream_gain = g.audio_out().music.load(std::memory_order_relaxed);
+  frame.effect_gain = g.audio_out().effects.load(std::memory_order_relaxed);
   if (const ax::Missing missing = mixer.mix(g.ax_memory(), frame); missing != ax::Missing::kNone)
-    g.stop(std::string("AX: el mezclador no puede con ") + ax::missing_text(missing));
+    warn(warned_mixer, ax::missing_text(missing));
   ++ax_stats.frames;
   const uint8_t* out = g.ptr(frame.output, kBlock);
   for (uint32_t i = 0; i < kBlock; ++i)
@@ -276,9 +285,9 @@ void AXOutNewFrame(Guest& g) {
       break;
     }
 
-  g.call(0x80216E20u);  // __AXServiceCallbackStack
+  g.call(GA(0x80216E20u));  // __AXServiceCallbackStack
   now_to(0x08);
-  g.call(0x80217458u);  // __AXProcessAux
+  g.call(GA(0x80217458u));  // __AXProcessAux
   now_to(0x10);
   now_to(0x18);
   if (const uint32_t callback = g.read32(sda(g, -0x4E80)))
@@ -292,10 +301,10 @@ void AXOutNewFrame(Guest& g) {
   const uint32_t next = (index + 1) % buffers;
   g.write32(sda(g, -0x4E98), next);
   if (!three)
-    g.call(0x80214634u, {kOutput + next * kBlock, kBlock});  // AIInitDMA
+    g.call(GA(0x80214634u), {kOutput + next * kBlock, kBlock});  // AIInitDMA
   now_to(0x28);
-  g.write32(kProfile + 0x30, g.call(0x80218A14u));    // __AXGetNumVoices
-  if (const uint32_t copy = g.call(0x80219DA4u))      // __AXGetCurrentProfile
+  g.write32(kProfile + 0x30, g.call(GA(0x80218A14u)));    // __AXGetNumVoices
+  if (const uint32_t copy = g.call(GA(0x80219DA4u)))      // __AXGetCurrentProfile
     for (uint32_t i = 0; i < 7 * 8; i += 4)
       g.write32(copy + i, g.read32(kProfile + i));
 }

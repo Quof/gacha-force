@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Address map between the USA (GG4E08) and Japanese (GG4J08) executables.
+
+The two are the same program but for about thirty functions. Their code is aligned instruction by
+instruction (ignoring address operands) and every address both sides use at the same point is a pair:
+branch targets, lis/addi constants and r13/r2 offsets. Pairs with the same difference form segments.
+
+Usage: regionmap.py <us main.dol> <jp main.dol> <out: runtime/region/gg4j08_map.inc> [--report]
+Writes only addresses, nothing from the game.
+"""
+import struct
+import sys
+
+R13_US = R2_US = R13_JP = R2_JP = 0
+
+
+def load(path):
+    d = open(path, "rb").read()
+    o, a, s = (struct.unpack(">18I", d[i:i + 72]) for i in (0, 72, 144))
+    secs = [(y, z, x) for x, y, z in zip(o, a, s) if z]
+    text = max((q for q in secs[:7] if q[0] < 0x802B0000), key=lambda q: q[1])
+    return d, secs, text
+
+
+def norm(w):
+    op = w >> 26
+    if op == 18:
+        return w & 0xFC000003
+    if op in (12, 13, 14, 15, 24, 25) or 32 <= op <= 57:
+        return w & 0xFFFF0000
+    return w
+
+
+def align(u, j, k=24):
+    un, jn = [norm(x) for x in u], [norm(x) for x in j]
+    i = n = 0
+    pairs = []
+    while i < len(un) and n < len(jn):
+        if un[i] == jn[n]:
+            pairs.append((i, n))
+            i += 1
+            n += 1
+            continue
+        for tot in range(1, 1600):
+            hit = next((a for a in range(tot + 1) if len(un[i + a:i + a + k]) == k and
+                        un[i + a:i + a + k] == jn[n + tot - a:n + tot - a + k]), None)
+            if hit is not None:
+                i, n = i + hit, n + tot - hit
+                break
+        else:
+            sys.exit("alignment lost at %#x" % i)
+    return pairs
+
+
+def sext(v, bits):
+    return v - (1 << bits) if v >> (bits - 1) & 1 else v
+
+
+def small_data_bases(d, secs):
+    """r13 and r2, from the first lis/ori pairs of the start-up code."""
+    y, z, x = secs[0]
+    w = struct.unpack(">%dI" % (z // 4), d[x:x + z])
+    out = {}
+    for a, b in zip(w, w[1:]):
+        if a >> 26 == 15 and b >> 26 == 24 and (a >> 21 & 31) == (b >> 21 & 31) == (b >> 16 & 31):
+            out.setdefault(a >> 21 & 31, (a & 0xFFFF) << 16 | b & 0xFFFF)
+    return out[13], out[2]
+
+
+def main():
+    ud, us, ut = load(sys.argv[1])
+    jd, js, jt = load(sys.argv[2])
+    ur13, ur2 = small_data_bases(ud, us)
+    jr13, jr2 = small_data_bases(jd, js)
+    uw = struct.unpack(">%dI" % (ut[1] // 4), ud[ut[2]:ut[2] + ut[1]])
+    jw = struct.unpack(">%dI" % (jt[1] // 4), jd[jt[2]:jt[2] + jt[1]])
+    pairs = align(uw, jw)
+    votes = {}
+
+    def add(a, b):
+        if 0x80003100 <= a < 0x80500000 and 0x80003100 <= b < 0x80500000:
+            v = votes.setdefault(a & 0xFFFFFFFF, {})
+            v[b - a] = v.get(b - a, 0) + 1
+
+    for i, n in pairs:
+        add(ut[0] + 4 * i, jt[0] + 4 * n)
+    ur, jr, odd = {}, {}, []
+    last = -2
+    for i, n in pairs:
+        a, b = uw[i], jw[n]
+        op, rt, ra = a >> 26, a >> 21 & 31, a >> 16 & 31
+        if i != last + 1:
+            ur, jr = {}, {}
+        last = i
+        ia, ib = sext(a & 0xFFFF, 16), sext(b & 0xFFFF, 16)
+        if op == 18:
+            add(ut[0] + 4 * i + sext(a & 0x3FFFFFC, 26), jt[0] + 4 * n + sext(b & 0x3FFFFFC, 26))
+            if a & 1:
+                for r in range(13):
+                    ur.pop(r, None)
+                    jr.pop(r, None)
+        elif op == 16 or a in (0x4E800020, 0x4E800420):
+            pass
+        elif op == 15 and ra == 0:
+            ur[rt], jr[rt] = (a & 0xFFFF) << 16, (b & 0xFFFF) << 16
+        elif op == 14 or 32 <= op <= 55:
+            if ra == 13:
+                add(ur13 + ia, jr13 + ib)
+            elif ra == 2:
+                add(ur2 + ia, jr2 + ib)
+            elif ra in ur and ra != 0:
+                x, y = ur[ra] + ia & 0xFFFFFFFF, jr[ra] + ib & 0xFFFFFFFF
+                add(x, y)
+                if op == 14:
+                    ur[rt], jr[rt] = x, y
+                    continue
+            elif ia != ib:
+                odd.append((ut[0] + 4 * i, jt[0] + 4 * n, op, ra, ia, ib))
+            if op == 14 or op in (32, 33, 34, 35, 40, 41, 42, 43):
+                ur.pop(rt, None)
+                jr.pop(rt, None)
+        elif ia != ib and op in (10, 11, 7, 8, 24, 28):
+            odd.append((ut[0] + 4 * i, jt[0] + 4 * n, op, ra, ia, ib))
+        else:
+            d = ra if op in (20, 21, 23, 24, 25, 26, 27, 28, 29, 31) else rt
+            ur.pop(d, None)
+            jr.pop(d, None)
+    points = sorted((a, max(v, key=v.get)) for a, v in votes.items() if len(v) == 1 or
+                    max(v.values()) > 3 * sorted(v.values())[-2])
+    segs = []
+    for a, d in points:
+        if segs and segs[-1][2] == d:
+            segs[-1][1] = a
+        else:
+            segs.append([a, a, d])
+    with open(sys.argv[3], "w", newline="\n") as f:
+        f.write("// Generated by tools/region/regionmap.py. {first, last, difference}: USA addresses from\n"
+                "// first to last are at + difference in the Japanese executable.\n")
+        for a, b, d in segs:
+            f.write("{0x%08Xu, 0x%08Xu, %d},\n" % (a, b, d))
+    print("r13 %08X %08X, r2 %08X %08X; %d pairs, %d addresses, %d segments" %
+          (ur13, jr13, ur2, jr2, len(pairs), len(points), len(segs)))
+    if "--report" in sys.argv:
+        print("constants that differ:", len(odd))
+        for a, b, op, ra, x, y in odd:
+            print("  %08X %08X op %d r%d %d -> %d" % (a, b, op, ra, x, y))
+
+
+main()

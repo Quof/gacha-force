@@ -10,6 +10,7 @@
 
 #include "audio_out.hpp"
 #include "ax/mixer.hpp"
+#include "card.hpp"
 #include "core/cpu.h"
 #include "gxbridge.hpp"
 
@@ -26,7 +27,7 @@
 
 namespace gatcha {
 
-class Disc;
+class GameData;
 
 struct SdkHook {
   uint32_t address;
@@ -42,7 +43,7 @@ public:
 
   // Carga el DOL y prepara la memoria baja y los registros como al salir del apploader.
   // `console_type` va a 0x8000002C (lo lee OSInit para "Console Type").
-  bool load(const Disc& disc, uint32_t console_type, std::string& error);
+  bool load(const GameData& disc, uint32_t console_type, std::string& error);
 
   // Tipos de consola del IPL (enum ConsoleType de Dolphin, Boot_BS2Emu): el de desarrollo que
   // pone Dolphin, para comparar con ModernGekko durante el M0, y el de una consola de venta.
@@ -54,6 +55,13 @@ public:
   [[noreturn]] void run();
 
   std::atomic<bool> stop_requested{false};
+  // Started by double click (no console): an unexpected stop is also shown in a message box.
+  bool show_errors = false;
+
+  // ---- F1 menu (main thread writes, game thread reads) ----
+  std::atomic<bool> paused{false};
+  std::atomic<float> speed{1.f};         // of the game's clock
+  std::atomic<float> camera_aspect{1.f};  // widescreen: factor for the aspect ratio of its cameras
 
   // Memoria de la GameCube (big-endian). Solo MEM1 (0x80000000/0xC0000000 + 24 MiB).
   uint8_t* ptr(uint32_t address, uint32_t size);
@@ -167,6 +175,17 @@ public:
   // guion sale la misma demo que en la referencia (tools/axprueba). 0 = sin tocar.
   uint16_t test_seed = 0;
 
+  // Vibration: the last PADControlMotor command per port (0 stop, 1 rumble, 2 hard stop). The game
+  // thread leaves it here and the main thread, the only one that touches SDL, applies it.
+  std::array<std::atomic<uint32_t>, 4> motor{};
+
+  // ---- Memory card (sdk/card.cpp) ----
+  MemoryCard& card() { return card_; }
+  // End of a card operation: callback(chan, result) as an interrupt, at the next safe point.
+  void card_event(uint32_t callback, uint32_t chan, uint32_t result) {
+    card_events_.push_back({callback, chan, result});
+  }
+
   // ---- Puente GX (paso 7, docs/RUNTIME-NATIVO.md 17.13) ----
   GxBridge& gx() { return gx_; }
   // DCInvalidateRange: si cae sobre el destino de una copia de EFB a textura, la CPU va a leer
@@ -260,6 +279,7 @@ private:
   double vi_interval_sum_ = 0, vi_interval_max_ = 0, vi_interval_min_ = 1e9;
   uint32_t spr_[1024]{};
   std::chrono::steady_clock::time_point tb_origin_;
+  double tb_speed_ = 1.0;
   uint64_t tb_at_origin_ = 0;
   bool fast_ = false;  // solo pruebas (--avance)
 
@@ -303,13 +323,19 @@ private:
     std::vector<uint8_t> data;  // si no está vacío, se entrega esto en vez de leer el disco
   };
   std::deque<DvdRequest> dvd_queue_;
-  const Disc* disc_ = nullptr;
+  const GameData* disc_ = nullptr;
   uint64_t dvd_reads_ = 0, dvd_bytes_ = 0;
 
   struct PadPress {
     uint64_t first, last;
     uint16_t button;
   };
+  struct CardEvent {
+    uint32_t callback, chan, result;
+  };
+  std::deque<CardEvent> card_events_;
+  MemoryCard card_;
+
   std::mutex pad_mutex_;
   Pads pads_{};
   std::vector<PadPress> pad_script_;

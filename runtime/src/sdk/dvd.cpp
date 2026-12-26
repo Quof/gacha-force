@@ -10,6 +10,7 @@
 // DVDCommandBlock (dvd.h de aurora): command 0x08, state 0x0C, offset 0x10, length 0x14,
 // addr 0x18, transferredSize 0x20, callback 0x28. DVDFileInfo: el bloque en 0x00, startAddr
 // 0x30, length 0x34 y callback 0x38.
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include "../guest.hpp"
@@ -25,7 +26,7 @@ namespace {
 constexpr uint32_t kCommandRead = 1, kCommandReadId = 5, kCommandInquiry = 14;
 constexpr uint32_t kStateEnd = 0, kStateBusy = 1, kStateCanceled = 10;
 
-uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(offset); }
+uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(region::small(offset)); }
 
 // void DVDInit(void) — 8020D798. Hace lo mismo sin tocar DI:
 // - 8020D7A8-8020D7B0: solo la primera vez (indicador en r13-20512);
@@ -43,16 +44,16 @@ uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(offse
 void DVDInit(Guest& g) {
   if (g.read32(sda(g, -20512)) != 0)
     return;
-  g.call(0x801FF5B0u, {g.read32(sda(g, -22760))});
+  g.call(GA(0x801FF5B0u), {g.read32(sda(g, -22760))});
   g.write32(sda(g, -20512), 1);
-  g.call(0x8020CEC0u);
-  g.call(0x8020FE90u);
-  g.call(0x8020C07Cu);
+  g.call(GA(0x8020CEC0u));
+  g.call(GA(0x8020FE90u));
+  g.call(GA(0x8020C07Cu));
   g.write32(sda(g, -20568), 0x80000000u);
   g.write32(sda(g, -20572), 0x80000000u);
-  g.call(0x80203800u, {21u, 0x8020C0BCu});
-  g.call(0x80203C04u, {0x400u});
-  g.call(0x80205F04u, {sda(g, -20584)});
+  g.call(GA(0x80203800u), {21u, GA(0x8020C0BCu)});
+  g.call(GA(0x80203C04u), {0x400u});
+  g.call(GA(0x80205F04u), {sda(g, -20584)});
   const uint32_t magic = g.read32(g.read32(sda(g, -20568)) + 0x20);
   if (magic == 0xE5207C22u)
     g.stop("DVDInit: arranque con la FST del depurador (BootInfo 0xE5207C22), no soportado");
@@ -90,7 +91,7 @@ void DVDReadAsyncPrio(Guest& g) {
     g.stop(text);
   }
   g.write32(fi + 0x38, callback);
-  g.dvd_submit(fi, kCommandRead, uint64_t(g.read32(fi + 0x30)) + uint32_t(offset), addr, length, 0x8020D5BCu);
+  g.dvd_submit(fi, kCommandRead, uint64_t(g.read32(fi + 0x30)) + uint32_t(offset), addr, length, GA(0x8020D5BCu));
   c.gpr[3] = 1;
 }
 

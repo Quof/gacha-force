@@ -2,14 +2,20 @@
 // (0xCC008000) las captura el puente GX (runtime/src/gxbridge.cpp) y van a aurora. Aquí se
 // sustituyen las funciones de GX que tocan los registros de CP, PI y PE: guardan en la RAM del
 // juego lo mismo que el original y no tocan el hardware.
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include "../guest.hpp"
 
+#include <array>
+#include <bit>
+#include <cstdio>
+#include <cstdlib>
+
 namespace gatcha::sdk {
 namespace {
 
-uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(offset); }
+uint32_t sda(Guest& g, int32_t offset) { return g.cpu().gpr[13] + uint32_t(region::small(offset)); }
 
 // Variables de GX en el área de datos pequeños (r13), de __GXFifoInit (8022565C-80225694),
 // GXSetCPUFifo y GXSetGPFifo: la FIFO de la CPU (r13-19864), la de la GPU (r13-19860) y si las
@@ -41,11 +47,11 @@ void GXSetGPFifo(Guest& g) {
 // al control de interrupciones de PE (CC00100A). Los manejadores no se ejecutan nunca: lo que
 // hacen en la RAM lo hace el puente GX al ver las órdenes en la FIFO.
 void GXPEInit(Guest& g) {
-  g.call(0x80203800u, {18u, 0x802273CCu});
-  g.call(0x80203800u, {19u, 0x80227498u});
-  g.call(0x80205F04u, {sda(g, -19820)});
-  g.call(0x80203C04u, {0x2000u});
-  g.call(0x80203C04u, {0x1000u});
+  g.call(GA(0x80203800u), {18u, GA(0x802273CCu)});
+  g.call(GA(0x80203800u), {19u, GA(0x80227498u)});
+  g.call(GA(0x80205F04u), {sda(g, -19820)});
+  g.call(GA(0x80203C04u), {0x2000u});
+  g.call(GA(0x80203C04u), {0x1000u});
 }
 
 // void __GXAbort(void) — 80226E98: vacía la FIFO de la GPU y espera a que pare (PI CC003018,
@@ -63,7 +69,27 @@ void GXPoke(Guest&) {}
 // ese camino no toca el hardware (si lo tocara, para la red de seguridad).
 void GXClearGPMetric(Guest&) {}
 
+void write_matrix(Guest& g, uint32_t address, const std::array<float, 16>& m) {
+  for (uint32_t i = 0; i < 16; ++i)
+    g.write32(address + i * 4, std::bit_cast<uint32_t>(m[i]));
+}
+
+// void C_MTXPerspective(Mtx44, f32 fovY, f32 aspect, f32 n, f32 f) — 8020B8EC: f2 is the aspect ratio.
+// With the wide view, the cameras of the scene see as much more as the window is wider than the
+// original picture.
+void MTXPerspective(Guest& g) {
+  auto& c = g.cpu();
+  const uint32_t m = c.gpr[3];
+  const float fov = float(c.fpr[1]), aspect = float(c.fpr[2]) * g.camera_aspect.load(std::memory_order_relaxed);
+  const float n = float(c.fpr[3]), f = float(c.fpr[4]);
+  c.fpr[1] = 0.017453292f * (0.5f * fov);  // 8020B918-8020B924
+  g.call(GA(0x8023CC20u));                 // tanf
+  const float cot = 1.f / float(c.fpr[1]), depth = 1.f / (f - n);
+  write_matrix(g, m, {cot / aspect, 0, 0, 0, 0, cot, 0, 0, 0, 0, -n * depth, depth * -(f * n), 0, 0, -1.f, 0});
+}
+
 constexpr Native kNatives[] = {
+    {"C_MTXPerspective", &MTXPerspective},
     {"GXSetCPUFifo", &GXSetCPUFifo},
     {"GXSetGPFifo", &GXSetGPFifo},
     {"__GXPEInit", &GXPEInit},

@@ -1,5 +1,6 @@
 // Mandos (docs/RUNTIME-NATIVO.md, 17.18): PADRead nativa. El resto de PAD se queda traducido; ve
 // SI sin dispositivos (si.cpp) y no toca hardware.
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include "../guest.hpp"
@@ -24,7 +25,7 @@ Guest::Pads Guest::next_pads() {
   }
   const uint64_t n = ++pad_reads_;
   if (test_seed != 0)
-    write16(0x804360C6u, test_seed);
+    write16(GA(0x804360C6u), test_seed);
   if (!pad_script_.empty() && pads[0].err != 0)
     pads[0] = Pad{.err = 0};  // con guion, el puerto 0 siempre tiene mando
   for (const PadPress& p : pad_script_) {
@@ -113,7 +114,16 @@ void PADRead(Guest& g) {
   c.gpr[3] = 0;
 }
 
+// void PADControlMotor(s32 chan, u32 command) — 80213B48. The original sends the command over SI if
+// the port has a controller with a motor; here the main thread passes it to SDL.
+void PADControlMotor(Guest& g) {
+  const uint32_t chan = g.cpu().gpr[3], command = g.cpu().gpr[4];
+  if (chan < g.motor.size())
+    g.motor[chan].store(command, std::memory_order_relaxed);
+}
+
 constexpr Native kNatives[] = {
+    {"PADControlMotor", &PADControlMotor},
     {"PADRead", &PADRead},
 };
 

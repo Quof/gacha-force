@@ -15,6 +15,8 @@
 #include <dolphin/gx/GXCommandList.h>
 
 #include <algorithm>
+#include <cmath>
+#include <bit>
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
@@ -230,8 +232,119 @@ void GxBridge::before_draw(const uint8_t* p, unsigned vat, unsigned count) {
     const uint32_t stride = array_stride_[at.array] & 0xFF;
     send_array(at.array, max_index * std::max(stride, 1u) + std::max(at.elem, stride));
   }
+  choose_projection(p + 3, vat, count, pos[0], vsize);
+  name_matrices(p, vsize);
   ++cur_.draws;
   send_textures();
+}
+
+void GxBridge::note_matrix(uint32_t address, uint32_t count, size_t offset) {
+  sites_.push_back({0, uint32_t(offset), uint16_t(address), uint16_t(count)});
+}
+
+// The matrices loaded since the last draw are those of this one. Its name is what does not change while
+// the object moves: kind and number of vertices, where they are and with what texture.
+void GxBridge::name_matrices(const uint8_t* draw, size_t stride) {
+  if (sites_waiting_ == sites_.size())
+    return;
+  uint64_t h = 0xCBF29CE484222325ull;
+  const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001B3ull, h ^= h >> 29; };
+  mix(draw[0]);
+  mix(be16(draw + 1));
+  mix(uint64_t(vcd_lo_) << 32 | vcd_hi_);
+  mix(tex_image3_[0]);
+  if (((vcd_lo_ >> 9) & 3) >= 2) {
+    mix(array_base_[0]);
+    for (size_t i = 0; i < std::min<size_t>(stride, 24); ++i)
+      mix(draw[3 + i]);
+  }
+  for (; sites_waiting_ < sites_.size(); ++sites_waiting_) {
+    MatrixSite& s = sites_[sites_waiting_];
+    s.key = (h ^ (uint64_t(s.address) << 16 | s.count)) * 0x9E3779B97F4A7C15ull;
+  }
+}
+
+void GxBridge::keep_matrices(uint32_t address, const uint8_t* values, uint32_t count) {
+  for (uint32_t i = 0; i < count && address + i < std::size(matrices_); ++i)
+    matrices_[address + i] = std::bit_cast<float>(be32(values + 4 * i));
+}
+
+// Whether a draw of the flat layer reaches both sides of the original picture.
+bool GxBridge::spans_picture(const uint8_t* vertices, unsigned vat, unsigned count, size_t position, size_t stride) const {
+  const uint32_t a = vat_a_[vat];
+  const unsigned type = (vcd_lo_ >> 9) & 3, format = (a >> 1) & 7, parts = (a & 1) ? 3 : 2;
+  const float scale = format < 4 ? 1.f / float(1u << ((a >> 4) & 0x1F)) : 1.f;
+  const size_t size = comp_size(format);
+  const bool own_matrix = vcd_lo_ & 1;  // each vertex brings its matrix
+  const bool perspective = projection_type_ == 0;
+  float low = 1e9f, high = -1e9f;
+  for (unsigned v = 0; v < count; ++v) {
+    const uint8_t* const vertex = vertices + v * stride;
+    const uint8_t* p = vertex + position;
+    if (type >= 2) {
+      const uint32_t index = type == 2 ? p[0] : be16(p);
+      if (index == (type == 2 ? 0xFFu : 0xFFFFu))
+        continue;
+      p = g_.ptr(0x80000000u | ((array_base_[0] & 0x03FFFFFFu) + index * (array_stride_[0] & 0xFF)), uint32_t(parts * size));
+      if (!p)
+        return false;
+    }
+    float in[3] = {0, 0, 0};
+    for (unsigned k = 0; k < parts; ++k, p += size) {
+      switch (format) {
+      case 0: in[k] = float(p[0]); break;
+      case 1: in[k] = float(int8_t(p[0])); break;
+      case 2: in[k] = float(be16(p)); break;
+      case 3: in[k] = float(int16_t(be16(p))); break;
+      default: in[k] = std::bit_cast<float>(be32(p)); break;
+      }
+      in[k] *= scale;
+    }
+    const uint32_t row = (own_matrix ? vertex[0] & 0x3F : matrix_index_) * 4;
+    if (row + 12 > std::size(matrices_))
+      return false;
+    const float* const m = &matrices_[row];
+    const float x = m[0] * in[0] + m[1] * in[1] + m[2] * in[2] + m[3];
+    const float z = m[8] * in[0] + m[9] * in[1] + m[10] * in[2] + m[11];
+    if (perspective && z > -1e-3f)
+      continue;
+    const float at = perspective ? (projection_[0] * x + projection_[1] * z) / -z : projection_[0] * x + projection_[1];
+    low = std::min(low, at);
+    high = std::max(high, at);
+  }
+  // The perspective ones already have the wider view: the original picture ends sooner.
+  const float edge = perspective ? 0.97f / projection_wide_ : 0.97f;
+  return low <= -edge && high >= edge;
+}
+
+void GxBridge::choose_projection(const uint8_t* vertices, unsigned vat, unsigned count, size_t position, size_t stride) {
+  const float wide = g_.camera_aspect.load(std::memory_order_relaxed);
+  int choice = 0;
+  projection_wide_ = wide;
+  if (wide != 1.f) {
+    if (projection_type_ != 0) {
+      // Pictures (the logos, the film) keep their shape; plain colours fill the screen.
+      choice = vcd_hi_ == 0 && spans_picture(vertices, vat, count, position, stride) ? 0 : 1;
+    } else if (std::abs(projection_[2] - 3.7320508f) < 1e-3f) {  // cot(30 / 2)
+      choice = spans_picture(vertices, vat, count, position, stride) ? 1 : 0;
+    }
+  }
+  if (choice == projection_sent_)
+    return;
+  projection_sent_ = choice;
+  float p[6];
+  std::copy(std::begin(projection_), std::end(projection_), p);
+  if (choice == 1) {
+    const float factor = projection_type_ != 0 ? 1.f / wide : wide;
+    p[0] *= factor;
+    p[1] *= factor;
+  }
+  emit_u8(0x10);
+  emit_u32((6u << 16) | 0x1020);
+  note_matrix(0x1020, 6, out_.size());
+  for (const float f : p)
+    emit_u32(std::bit_cast<uint32_t>(f));
+  emit_u32(projection_type_);
 }
 
 void GxBridge::send_array(unsigned idx, uint32_t size) {
@@ -374,6 +487,7 @@ size_t GxBridge::command(const uint8_t* p, size_t avail, bool dl) {
       array_sent_[reg - 0xA0] = false;
       return 6;
     }
+    if (reg == 0x30) matrix_index_ = v & 0x3F;
     if (reg == 0x50) vcd_lo_ = v;
     else if (reg == 0x60) vcd_hi_ = v;
     else if (reg >= 0x70 && reg < 0x78) vat_a_[reg - 0x70] = v;
@@ -393,7 +507,20 @@ size_t GxBridge::command(const uint8_t* p, size_t avail, bool dl) {
     const size_t len = 5 + 4 * count;
     if (avail < len)
       return 0;
+    if (addr < 0x100)
+      keep_matrices(addr, p + 5, count);
+    if (addr == 0x1018)
+      matrix_index_ = be32(p + 5) & 0x3F;
+    if (addr == 0x1020 && count == 7) {  // projection (GXSetProjection): sent with the next draw
+      for (uint32_t k = 0; k < 6; ++k)
+        projection_[k] = std::bit_cast<float>(be32(p + 5 + 4 * k));
+      projection_type_ = be32(p + 5 + 4 * 6);
+      projection_sent_ = -1;
+      return len;
+    }
     if (addr + count <= 0x101A || addr > 0x101F) {
+      if (addr < 0x100 || (addr >= 0x400 && addr < 0x600))
+        note_matrix(addr, count, out_.size() + 5);
       emit(p, len);
       return len;
     }
@@ -418,6 +545,9 @@ size_t GxBridge::command(const uint8_t* p, size_t avail, bool dl) {
     const unsigned array = 12 + (op - 0x20) / 8;
     const uint32_t index = be16(p + 1), len = ((be16(p + 3) >> 12) + 1) * 4;
     send_array(array, index * (array_stride_[array] & 0xFF) + len);
+    if (const uint32_t to = be16(p + 3) & 0xFFF; to < 0x100)
+      if (const uint8_t* m = g_.ptr(0x80000000u | ((array_base_[array] & 0x03FFFFFFu) + index * (array_stride_[array] & 0xFF)), len))
+        keep_matrices(to, m, len / 4);
     emit(p, 5);
     return 5;
   }
@@ -581,8 +711,11 @@ void GxBridge::close_frame() {
   while (frames_.size() >= kMaxQueued && !g_.stop_requested.load(std::memory_order_relaxed))
     frames_cv_.wait_for(lock, std::chrono::milliseconds(20));
   waited_ms_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
-  frames_.push_back(std::move(out_));
+  sites_.resize(sites_waiting_);  // those that nothing used
+  frames_.push_back({std::move(out_), std::move(sites_)});
   out_.clear();
+  sites_.clear();
+  sites_waiting_ = 0;
   ready_cv_.notify_one();
 }
 
@@ -593,7 +726,7 @@ void GxBridge::frame_consumed(double ms) {
   g_.wake();
 }
 
-bool GxBridge::take_frame(std::vector<uint8_t>& out, std::chrono::milliseconds wait) {
+bool GxBridge::take_frame(GxFrame& out, std::chrono::milliseconds wait) {
   std::unique_lock lock{frames_mutex_};
   if (!ready_cv_.wait_for(lock, wait, [this] { return !frames_.empty(); }))
     return false;

@@ -14,6 +14,8 @@
 //   hilo principal, que es el que habla con aurora.
 #pragma once
 
+#include "interpolate.hpp"
+
 #include <array>
 #include <chrono>
 #include <atomic>
@@ -52,7 +54,7 @@ public:
 
   // Hilo principal: saca el siguiente fotograma completo (órdenes para aurora).
   // Espera como mucho `wait`.
-  bool take_frame(std::vector<uint8_t>& out, std::chrono::milliseconds wait);
+  bool take_frame(GxFrame& out, std::chrono::milliseconds wait);
   // Hilo principal: aurora ya ha leído la RAM del último fotograma sacado (`ms`, lo que ha tardado).
   void frame_consumed(double ms);
   size_t frames_queued();
@@ -92,7 +94,12 @@ private:
   std::condition_variable frames_cv_, ready_cv_;
   std::atomic<uint64_t> consumed_{0};
   double waited_ms_ = 0;
-  std::deque<std::vector<uint8_t>> frames_;
+  std::deque<GxFrame> frames_;
+  // Matrices of the frame being translated (interpolate.hpp). They wait for the draw that uses them.
+  std::vector<MatrixSite> sites_;
+  size_t sites_waiting_ = 0;
+  void note_matrix(uint32_t address, uint32_t count, size_t offset);
+  void name_matrices(const uint8_t* draw, size_t stride);
   uint64_t closed_ = 0;
   FrameStats cur_;
 
@@ -119,6 +126,21 @@ private:
   std::vector<TlutLoad> tlut_loads_;
   uint32_t copy_dest_ = 0, copy_src_size_ = 0, copy_stride_ = 0;
   std::vector<CopyDest> copy_dests_;
+
+  // ---- Wide view ----
+  // C_MTXPerspective (sdk/gx.cpp) gives every camera the wider view. The game draws its flat layer
+  // (panels, HUD, texts) with an orthographic projection or with a camera of exactly 30 degrees: there
+  // each object keeps its proportions in the middle, except the ones that spanned the whole original
+  // picture (backgrounds, fades, the bars of the scenes), which are stretched to the edges.
+  void choose_projection(const uint8_t* vertices, unsigned vat, unsigned count, size_t position, size_t stride);
+  bool spans_picture(const uint8_t* vertices, unsigned vat, unsigned count, size_t position, size_t stride) const;
+  void keep_matrices(uint32_t address, const uint8_t* values, uint32_t count);
+  float projection_[6]{};
+  uint32_t projection_type_ = 0;
+  int projection_sent_ = -1;     // -1: not sent, 0: as the game set it, 1: the other one
+  float projection_wide_ = 1.f;  // wide view it was sent with
+  float matrices_[256]{};        // XF 0x000-0x0FF: position matrices
+  uint32_t matrix_index_ = 0;    // CP 0x30
 
   void emit_xf_viewport();
   uint32_t viewport_origin_fix(unsigned word, uint32_t bits) const;

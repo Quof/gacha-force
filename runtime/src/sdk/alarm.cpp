@@ -6,6 +6,7 @@
 // period 0x18, start 0x20. En este DOL solo OSSetAlarm (801FF8D0) y el manejador del
 // decrementador (801FFB54) llaman a InsertAlarm (801FF638), y solo las funciones de alarmas
 // escriben el decrementador (801FEA0C): con estas cuatro nativas la cola del SDK no se usa.
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include "../guest.hpp"
@@ -34,14 +35,14 @@ void OSGetSystemTime(Guest& g) { set_r3_r4(g, g.system_time()); }
 // instala con __OSSetExceptionHandler (801FF424); lo compara con __OSGetExceptionHandler
 // (801FF440). La entrada de la tabla queda como en el original, aunque aquí no se usa.
 void OSInitAlarm(Guest& g) {
-  constexpr uint32_t kDecrementerHandler = 0x801FFC3Cu;
-  if (g.call(0x801FF440u, {8u}) == kDecrementerHandler)
+  constexpr uint32_t kDecrementerHandler = GA(0x801FFC3Cu);
+  if (g.call(GA(0x801FF440u), {8u}) == kDecrementerHandler)
     return;
   const uint32_t r13 = g.cpu().gpr[13];
-  g.write32(r13 - 20896u, 0);
-  g.write32(r13 - 20892u, 0);
+  g.write32(r13 + uint32_t(SO(-20896)), 0);
+  g.write32(r13 + uint32_t(SO(-20892)), 0);
   g.alarm_clear();
-  g.call(0x801FF424u, {8u, kDecrementerHandler});
+  g.call(GA(0x801FF424u), {8u, kDecrementerHandler});
 }
 
 // void OSCreateAlarm(OSAlarm*) — 801FF628: handler y tag a 0.

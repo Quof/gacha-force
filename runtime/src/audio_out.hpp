@@ -2,6 +2,7 @@
 // 5 ms; el hilo de audio de SDL lo consume y lo convierte a la frecuencia de la tarjeta.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <fstream>
 #include <string>
@@ -25,6 +26,9 @@ public:
   // Un bloque tal como lo lee el DMA de AI: big-endian, derecha primero.
   void push(const uint8_t* block);
   void report() const;
+  // F1 menu. `volume` is applied to everything (0 to 1); the others, in the mixer (0x8000 = 100 %).
+  std::atomic<float> volume{1.f}, speed{1.f};
+  std::atomic<int32_t> music{0x8000}, effects{0x8000};
 
 private:
   void put_silence(double ms);
@@ -34,6 +38,7 @@ private:
   bool started_ = false;
   double level_ms_ = kTargetMs;  // colchón, suavizado
   double ratio_ = 1.0;
+  float volume_ = 1.f, speed_ = 1.f;
   uint64_t blocks_ = 0, underruns_ = 0, dropped_ = 0;
   double min_ms_ = 1e9, max_ms_ = 0, sum_ms_ = 0, min_ratio_ = 1.0, max_ratio_ = 1.0;
 };

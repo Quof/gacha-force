@@ -75,8 +75,12 @@ void AudioOut::push(const uint8_t* block) {
   sum_ms_ += queued;
   ++blocks_;
   ratio_ = 1.0 + std::clamp((level_ms_ - kTargetMs) / kTargetMs, -1.0, 1.0) * kMaxAdjust;
-  if (blocks_ % 20 == 0) {  // diez veces por segundo basta
-    SDL_SetAudioStreamFrequencyRatio(stream_, float(ratio_));
+  const float wanted_volume = volume.load(std::memory_order_relaxed), wanted_speed = speed.load(std::memory_order_relaxed);
+  if (wanted_volume != volume_)
+    SDL_SetAudioStreamGain(stream_, volume_ = wanted_volume);
+  if (blocks_ % 20 == 0 || wanted_speed != speed_) {  // diez veces por segundo basta
+    speed_ = wanted_speed;
+    SDL_SetAudioStreamFrequencyRatio(stream_, float(ratio_) * speed_);
     min_ratio_ = std::min(min_ratio_, ratio_);
     max_ratio_ = std::max(max_ratio_, ratio_);
   }

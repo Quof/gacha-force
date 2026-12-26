@@ -1,6 +1,7 @@
+#include "region.hpp"
 #include "guest.hpp"
 
-#include "disc.hpp"
+#include "gamedata.hpp"
 #include "gg4e08_module.h"
 #include "sdk/sdk.hpp"
 
@@ -57,19 +58,19 @@ constexpr uint32_t kFpuThreadA = 0xFFFF0060u, kFpuThreadB = 0xFFFF0070u, kFpuAla
                    kFpuMain = 0xFFFF0090u, kFpuTestEntry = 0xFFFF00A0u;
 // Bucle de espera de SelectThread: con las interrupciones activadas (OSEnableInterrupts en
 // 8020634C) mira RunQueueBits (r13-20760) hasta que haya un hilo listo (80206350-80206358).
-constexpr uint32_t kIdleLoop = 0x80206350u;
-constexpr int32_t kRunQueueBits = -20760;
+constexpr uint32_t kIdleLoop = GA(0x80206350u);
+constexpr int32_t kRunQueueBits = SO(-20760);
 // Funciones traducidas de la secuencia que el SDK hace al disparar una alarma
 // (DecrementerExceptionCallback, 801FFBD4-801FFC18). Direcciones de sus bl.
-constexpr uint32_t kOSDisableScheduler = 0x80205F20u;
-constexpr uint32_t kOSEnableScheduler = 0x80205F60u;
-constexpr uint32_t kOSClearContext = 0x80200E74u;
-constexpr uint32_t kOSSetCurrentContext = 0x80200C7Cu;
-constexpr uint32_t kOSReschedule = 0x8020642Cu;
+constexpr uint32_t kOSDisableScheduler = GA(0x80205F20u);
+constexpr uint32_t kOSEnableScheduler = GA(0x80205F60u);
+constexpr uint32_t kOSClearContext = GA(0x80200E74u);
+constexpr uint32_t kOSSetCurrentContext = GA(0x80200C7Cu);
+constexpr uint32_t kOSReschedule = GA(0x8020642Cu);
 // OSWakeupThread: la dirección sale del salto del manejador de fin de dibujo (80227500, bl
 // 0x80206DC8), como las demás llamadas de las nativas a código no sustituido (17.8).
-constexpr uint32_t kOSWakeupThread = 0x80206DC8u;
-constexpr uint32_t kOSLoadContext = 0x80200D64u;
+constexpr uint32_t kOSWakeupThread = GA(0x80206DC8u);
+constexpr uint32_t kOSLoadContext = GA(0x80200D64u);
 // OSContext (os/OSContext.h de aurora): gpr 0x000, cr 0x080, lr 0x084, ctr 0x088, xer 0x08C,
 // srr0 0x198, srr1 0x19C, state 0x1A2 (OS_CONTEXT_STATE_EXC = 2), gqr 0x1A4.
 constexpr uint32_t kCtxCr = 0x080, kCtxLr = 0x084, kCtxCtr = 0x088, kCtxXer = 0x08C;
@@ -234,7 +235,7 @@ void Guest::write64(uint32_t a, uint64_t v) {
 //   entre corchetes son las instrucciones del apploader que lo hacen (docs/RUNTIME-NATIVO.md,
 //   17.7).
 
-bool Guest::load(const Disc& disc, uint32_t console_type, std::string& error) {
+bool Guest::load(const GameData& disc, uint32_t console_type, std::string& error) {
   disc_ = &disc;
   const auto boot = disc.boot();
   const auto bi2 = disc.bi2();
@@ -253,6 +254,11 @@ bool Guest::load(const Disc& disc, uint32_t console_type, std::string& error) {
 
   // IPL. Cabecera del disco (0x20 bytes) en 0x80000000: DVDReadDiscID.
   std::memcpy(ptr(0x80000000u, 0x20), boot.data(), 0x20);
+#if GATCHA_JAPAN
+  // Saves are the same in both versions but for the names they are filed under. The memory card
+  // library takes the game code from here, so both use that of the USA version (see the end).
+  std::memcpy(ptr(0x80000000u, 6), "GG4E08", 6);
+#endif
   write32(0x80000020u, 0x0D15EA5Eu);  // arrancado desde la bootrom
   write32(0x80000028u, kMem1Size);    // memoria física
   // Tipo de consola: por defecto LatestDevkit (0x10000006), el que pone Dolphin (con un TODO
@@ -331,9 +337,8 @@ bool Guest::load(const Disc& disc, uint32_t console_type, std::string& error) {
   write32(0x800030D4u, fst_after_dol ? loaded + align32(fst_size) : loaded);
   if (fst_after_dol) {
     // [81200F40-81200F5C] la FST, con su tamaño redondeado a 32 bytes, desde el disco.
-    std::vector<uint8_t> fst(align32(fst_size));
-    if (!disc.read(fst_offset, fst, error))
-      return false;
+    std::vector<uint8_t> fst(disc.fst().begin(), disc.fst().end());
+    fst.resize(align32(fst_size));
     std::memcpy(ptr(fst_address, uint32_t(fst.size())), fst.data(), fst.size());
   }
   // [81200FE4-81200FF8] botones del mando pulsados al arrancar (lo lee de SI): ninguno, el M0
@@ -368,6 +373,14 @@ bool Guest::load(const Disc& disc, uint32_t console_type, std::string& error) {
     return false;
   }
 
+#if GATCHA_JAPAN
+  {
+    char* const name = reinterpret_cast<char*>(ptr(GA(0x802B0D5Cu), 21));  // name of the save file
+    if (std::memcmp(name, "GG4J_GOTCHA_FORCE_JPN", 21) == 0)
+      std::memcpy(name, "GG4E_GOTCHA_FORCE_USA", 21);
+  }
+#endif
+
   std::printf("[gatcha] cargado: %u bytes del DOL, FST de %u bytes en %08X, bi2 en %08X, entrada %08X\n",
               loaded, fst_size, fst_address, bi2_address, ctx_.pc);
   return true;
@@ -378,6 +391,8 @@ bool Guest::load(const Disc& disc, uint32_t console_type, std::string& error) {
 uint64_t Guest::timebase_now() const {
   const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
                                                                        tb_origin_).count();
+  if (tb_speed_ != 1.0)
+    return tb_at_origin_ + uint64_t(double(ns) * tb_speed_ * (kTimebaseHz / 1e9));
   return tb_at_origin_ + uint64_t(ns) * kTimebaseHz / 1000000000ull;
 }
 
@@ -464,8 +479,15 @@ void Guest::wake() {
 }
 
 void Guest::service_events() {
+  while (paused.load(std::memory_order_relaxed) && !stop_requested.load(std::memory_order_relaxed))
+    std::this_thread::sleep_for(std::chrono::milliseconds(4));
   if (stop_requested.load(std::memory_order_relaxed))
     stop("ventana cerrada");
+  if (const double wanted = speed.load(std::memory_order_relaxed); wanted != tb_speed_) {
+    tb_at_origin_ = timebase_now();
+    tb_origin_ = std::chrono::steady_clock::now();
+    tb_speed_ = wanted;
+  }
   // Paradas del host: el tiempo entre dos pasos por aquí, sin contar lo que el propio runtime ha
   // dormido, no debería pasar de unos pocos milisegundos. Si pasa del límite, la base de tiempo
   // se corre hacia delante lo que sobra: el tiempo del juego no avanza mientras el host está
@@ -500,6 +522,12 @@ void Guest::service_events() {
   }
   if (!dvd_queue_.empty()) {
     deliver_dvd();
+    return;
+  }
+  if (!card_events_.empty()) {
+    const CardEvent e = card_events_.front();
+    card_events_.pop_front();
+    deliver_interrupt(e.callback, e.chan, e.result, false);
     return;
   }
   if (gx_.pe_ready()) {
@@ -656,11 +684,11 @@ void Guest::deliver_pe() {
   const uint32_t r13 = ctx_.gpr[13];
   if (e.draw_done) {
     ++pe_draw_done_;
-    write8(r13 + uint32_t(-19824), 1);
-    deliver_interrupt(read32(r13 + uint32_t(-19828)), 0, 0, false, r13 + uint32_t(-19820));
+    write8(r13 + uint32_t(SO(-19824)), 1);
+    deliver_interrupt(read32(r13 + uint32_t(SO(-19828))), 0, 0, false, r13 + uint32_t(SO(-19820)));
   } else {
     ++pe_tokens_;
-    const uint32_t cb = read32(r13 + uint32_t(-19832));
+    const uint32_t cb = read32(r13 + uint32_t(SO(-19832)));
     if (cb != 0)
       deliver_interrupt(cb, e.token, 0, false);
   }
@@ -698,7 +726,7 @@ ax::Memory Guest::ax_memory() {
 // excepción (802151C0-802151F0).
 void Guest::deliver_ar() {
   --ar_pending_;
-  deliver_interrupt(read32(ctx_.gpr[13] + uint32_t(-20280)), 0, 0, false);
+  deliver_interrupt(read32(ctx_.gpr[13] + uint32_t(SO(-20280))), 0, 0, false);
 }
 
 // ---- Audio mudo (paso 8) ----
@@ -741,15 +769,15 @@ void Guest::deliver_ai() {
   const uint32_t r13 = ctx_.gpr[13];
   run_as_interrupt(
       [&](uint32_t) {
-        const uint32_t cb = read32(r13 + uint32_t(-20340));
-        if (cb == 0 || read32(r13 + uint32_t(-20324)) != 0)
+        const uint32_t cb = read32(r13 + uint32_t(SO(-20340)));
+        if (cb == 0 || read32(r13 + uint32_t(SO(-20324))) != 0)
           return;
-        write32(r13 + uint32_t(-20324), 1);
-        if (read32(r13 + uint32_t(-20336)) != 0)
-          call(0x80214C80u, {cb});
+        write32(r13 + uint32_t(SO(-20324)), 1);
+        if (read32(r13 + uint32_t(SO(-20336))) != 0)
+          call(GA(0x80214C80u), {cb});
         else
           call(cb);
-        write32(r13 + uint32_t(-20324), 0);
+        write32(r13 + uint32_t(SO(-20324)), 0);
       },
       0);
 }
@@ -767,7 +795,7 @@ void Guest::deliver_dsp() {
   const uint32_t r13 = ctx_.gpr[13];
   run_as_interrupt(
       [&](uint32_t) {
-        const uint32_t cur = read32(r13 + uint32_t(-19916));
+        const uint32_t cur = read32(r13 + uint32_t(SO(-19916)));
         if (cur != task)
           stop("DSP: el suceso no es de la tarea actual");
         if (event == DspEvent::kInit) {
@@ -775,8 +803,8 @@ void Guest::deliver_dsp() {
           if (const uint32_t cb = read32(cur + 40))
             call(cb, {cur});
         } else {
-          write32(r13 + uint32_t(-19932), 0);
-          write32(r13 + uint32_t(-19936), 0);
+          write32(r13 + uint32_t(SO(-19932)), 0);
+          write32(r13 + uint32_t(SO(-19936)), 0);
           if (const uint32_t cb = read32(cur + 44))
             call(cb, {cur});
         }
@@ -837,29 +865,29 @@ void Guest::deliver_retrace() {
   }
   vi_next_ = vi_base_ + vi_field_ * kFieldTicks;
   const uint32_t r13 = ctx_.gpr[13];
-  const uint32_t count = read32(r13 + uint32_t(-20476)) + 1;
-  write32(r13 + uint32_t(-20476), count);
+  const uint32_t count = read32(r13 + uint32_t(SO(-20476))) + 1;
+  write32(r13 + uint32_t(SO(-20476)), count);
   run_as_interrupt(
       [&](uint32_t) {
-        if (const uint32_t pre = read32(r13 + uint32_t(-20460)))
+        if (const uint32_t pre = read32(r13 + uint32_t(SO(-20460))))
           call(pre, {count});
-        if (read32(r13 + uint32_t(-20472)) != 0) {
-          if (read32(r13 + uint32_t(-20424)) == 1)
+        if (read32(r13 + uint32_t(SO(-20472))) != 0) {
+          if (read32(r13 + uint32_t(SO(-20424))) == 1)
             stop("VI: cambio de modo que espera al campo siguiente (802107B8-802107CC llama a 802123B0, que lee "
                  "la línea actual de VI): sin sustituir");
-          constexpr uint32_t kShadow = 0x803D7B68u;
-          write32(r13 + uint32_t(-20416), 0);
-          write32(r13 + uint32_t(-20412), 0);
-          write32(r13 + uint32_t(-20424), 0);
-          write32(r13 + uint32_t(-20408), read32(kShadow + 324));
-          write32(r13 + uint32_t(-20404), read32(kShadow + 280));
-          write32(r13 + uint32_t(-20396), read32(r13 + uint32_t(-20400)));
-          write32(r13 + uint32_t(-20472), 0);
-          call(0x8020ADECu);
+          constexpr uint32_t kShadow = GA(0x803D7B68u);
+          write32(r13 + uint32_t(SO(-20416)), 0);
+          write32(r13 + uint32_t(SO(-20412)), 0);
+          write32(r13 + uint32_t(SO(-20424)), 0);
+          write32(r13 + uint32_t(SO(-20408)), read32(kShadow + 324));
+          write32(r13 + uint32_t(SO(-20404)), read32(kShadow + 280));
+          write32(r13 + uint32_t(SO(-20396)), read32(r13 + uint32_t(SO(-20400))));
+          write32(r13 + uint32_t(SO(-20472)), 0);
+          call(GA(0x8020ADECu));
         }
-        if (const uint32_t post = read32(r13 + uint32_t(-20456)))
+        if (const uint32_t post = read32(r13 + uint32_t(SO(-20456))))
           call(post, {count});
-        call(kOSWakeupThread, {r13 + uint32_t(-20468)});
+        call(kOSWakeupThread, {r13 + uint32_t(SO(-20468))});
       },
       0);
 }
@@ -1044,6 +1072,8 @@ void Guest::idle_wait(uint64_t now) {
     const auto until = std::chrono::nanoseconds(left > 0 ? int64_t(ticks_to_ms(uint64_t(left)) * 1e6) : 0);
     wait = std::min(wait, std::chrono::duration_cast<std::chrono::steady_clock::duration>(until));
   }
+  if (tb_speed_ != 1.0)
+    wait = std::chrono::duration_cast<std::chrono::steady_clock::duration>(wait / tb_speed_);
   // --avance: en vez de dormir, el reloj del juego salta al siguiente suceso. Si espera a aurora
   // (fin de dibujo pendiente), se duerme de verdad hasta su aviso.
   if (fast_ && gx_.pe_events.empty()) {
@@ -1101,7 +1131,7 @@ void Guest::run_alarm_test() {
     stop("prueba de alarmas: el OS no está como se esperaba");
   // Alarmas de la prueba en una zona libre (donde iría el apploader, que aquí no se carga).
   constexpr uint32_t kAlarms = 0x81200000u, kAlarmSize = 0x28u;
-  constexpr uint32_t kOSSetAlarm = 0x801FF888u, kOSCreateAlarm = 0x801FF628u;
+  constexpr uint32_t kOSSetAlarm = GA(0x801FF888u), kOSCreateAlarm = GA(0x801FF628u);
   auto set_alarm = [&](uint32_t i, double ms) {
     const uint32_t a = kAlarms + i * kAlarmSize;
     call(kOSCreateAlarm, {a});
@@ -1219,7 +1249,7 @@ void Guest::run_dvd_test() {
   constexpr uint32_t kPath = 0x81200000u, kFile = 0x81200100u, kBuf = 0x81201000u;
   const char* name = "afs_data.afs";
   std::memcpy(ptr(kPath, 32), name, std::strlen(name) + 1);
-  const uint32_t opened = call(0x8020D1ECu, {kPath, kFile});
+  const uint32_t opened = call(GA(0x8020D1ECu), {kPath, kFile});
   const uint32_t start = read32(kFile + 0x30), length = read32(kFile + 0x34);
   std::printf("[disco] DVDOpen(\"%s\") = %u, startAddr %08X, length %u\n", name, opened, start, length);
   check(opened == 1 && disc_->name_at(start) == name && disc_->file_start(start) == start,
@@ -1234,12 +1264,12 @@ void Guest::run_dvd_test() {
   for (const Read& r : reads) {
     dvd_test_calls_.clear();
     const auto t0 = std::chrono::steady_clock::now();
-    const uint32_t ok = call(0x8020D4FCu, {kFile, kBuf, r.size, r.offset, kDvdTestHandler, 2});
-    const uint32_t busy = call(0x8020F7D0u, {kFile});  // DVDGetCommandBlockStatus, traducida
+    const uint32_t ok = call(GA(0x8020D4FCu), {kFile, kBuf, r.size, r.offset, kDvdTestHandler, 2});
+    const uint32_t busy = call(GA(0x8020F7D0u), {kFile});  // DVDGetCommandBlockStatus, traducida
     run_until([&] { return !dvd_test_calls_.empty(); });
     const double lat = std::chrono::duration<double, std::milli>(dvd_test_calls_[0].at - t0).count();
     lat_sum += lat, lat_max = std::max(lat_max, lat);
-    const uint32_t done = call(0x8020F7D0u, {kFile});
+    const uint32_t done = call(GA(0x8020F7D0u), {kFile});
     std::vector<uint8_t> want(r.size);
     std::string error;
     disc_->read(uint64_t(start) + r.offset, want, error);
@@ -1260,8 +1290,8 @@ void Guest::run_dvd_test() {
     constexpr uint32_t kFiles = 0x81200200u;  // cuatro DVDFileInfo
     dvd_test_calls_.clear();
     for (uint32_t i = 0; i < 4; ++i) {
-      call(0x8020D1ECu, {kPath, kFiles + i * 0x40});
-      call(0x8020D4FCu, {kFiles + i * 0x40, kBuf + i * 0x1000, 0x1000, i * 0x1000, kDvdTestHandler, 2});
+      call(GA(0x8020D1ECu), {kPath, kFiles + i * 0x40});
+      call(GA(0x8020D4FCu), {kFiles + i * 0x40, kBuf + i * 0x1000, 0x1000, i * 0x1000, kDvdTestHandler, 2});
     }
     run_until([&] { return dvd_test_calls_.size() == 4; });
     bool ordered = true;
@@ -1274,8 +1304,8 @@ void Guest::run_dvd_test() {
   //    lectura con -3 (a través de cbForReadAsync) y el de la cancelación con 0.
   {
     dvd_test_calls_.clear();
-    call(0x8020D4FCu, {kFile, kBuf, 0x1000, 0, kDvdTestHandler, 2});
-    const uint32_t r = call(0x8020F928u, {kFile, kDvdTestHandler});
+    call(GA(0x8020D4FCu), {kFile, kBuf, 0x1000, 0, kDvdTestHandler, 2});
+    const uint32_t r = call(GA(0x8020F928u), {kFile, kDvdTestHandler});
     const uint32_t state = read32(kFile + 0x0C);
     check(r == 1 && state == 10 && dvd_queue_.empty() && dvd_test_calls_.size() == 2 &&
               int32_t(dvd_test_calls_[0].result) == -3 && dvd_test_calls_[1].result == 0,
@@ -1302,7 +1332,7 @@ constexpr uint32_t kFpuThreadMem = 0x81210000u;  // OSThread de A y B (0x318 cad
 constexpr uint32_t kFpuQueue = 0x81212000u;      // OSThreadQueue de A
 constexpr uint32_t kFpuAlarmMem = 0x81212100u;   // OSAlarm de B
 constexpr uint32_t kFpuStackA = 0x81220000u, kFpuStackB = 0x81230000u, kFpuStackSize = 0x8000u;
-constexpr uint32_t kOSCreateThread = 0x8020645Cu, kOSResumeThread = 0x802068E4u, kOSSleepThread = 0x80206CDCu;
+constexpr uint32_t kOSCreateThread = GA(0x8020645Cu), kOSResumeThread = GA(0x802068E4u), kOSSleepThread = GA(0x80206CDCu);
 constexpr int kFpuRounds = 200;
 }  // namespace
 
@@ -1349,7 +1379,7 @@ void Guest::run_fpu_test() {
               read32(kCurrentContext), read32(kFpuContext), ctx_.hid2);
   write32(kFpuQueue, 0);
   write32(kFpuQueue + 4, 0);
-  call(0x801FF628u, {kFpuAlarmMem});  // OSCreateAlarm
+  call(GA(0x801FF628u), {kFpuAlarmMem});  // OSCreateAlarm
   const uint32_t a = kFpuThreadMem, b = kFpuThreadMem + 0x400;
   const uint32_t ca = call(kOSCreateThread, {a, kFpuThreadA, 0, kFpuStackA, kFpuStackSize, 10, 0});
   const uint32_t cb = call(kOSCreateThread, {b, kFpuThreadB, 0, kFpuStackB, kFpuStackSize, 12, 0});
@@ -1401,7 +1431,7 @@ void Guest::fpu_test_step() {
     ++fpu_round_b_;
     fpu_set_pattern(1, fpu_round_b_);
     const uint64_t t = ms_to_ticks(0.5);
-    call(0x801FF888u, {kFpuAlarmMem, 0, uint32_t(t >> 32), uint32_t(t), kFpuAlarm});  // OSSetAlarm
+    call(GA(0x801FF888u), {kFpuAlarmMem, 0, uint32_t(t >> 32), uint32_t(t), kFpuAlarm});  // OSSetAlarm
   }
 }
 
@@ -1430,7 +1460,7 @@ void Guest::dispatch_once() {
   }
   if (!gatcha_module_call(&ctx_, ctx_.pc))
     stop("no hay código traducido en pc");
-  if (ctx_.pc == 0x80279D20u)  // CRI se queda aquí para siempre (80279D20: b 80279D20)
+  if (ctx_.pc == GA(0x80279D20u))  // CRI se queda aquí para siempre (80279D20: b 80279D20)
     stop("ADX: la posición de una voz se ha salido de su búfer (bucle de 80279D20)");
   if (ctx_.exception == PPC_EXC_FP_UNAVAILABLE) {
     fpu_unavailable();
@@ -1510,6 +1540,16 @@ std::string Guest::read_cstr(uint32_t address, size_t max) {
   return out;
 }
 
+namespace {
+// At once, without letting the graphics libraries unwind while their threads are still working.
+[[noreturn]] void end_process(int code) {
+#if defined(_WIN32)
+  TerminateProcess(GetCurrentProcess(), UINT(code));
+#endif
+  std::_Exit(code);
+}
+}  // namespace
+
 void Guest::stop(const std::string& reason) {
   const double ms =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started_).count();
@@ -1531,7 +1571,14 @@ void Guest::stop(const std::string& reason) {
                   hook_calls_[i], hook_calls_[i] == 1 ? "" : "s");
   std::fflush(stdout);
   std::fflush(stderr);
-  std::_Exit(3);
+  if (stop_requested.load(std::memory_order_relaxed))
+    end_process(0);  // the player closed the window
+#if defined(_WIN32)
+  if (show_errors)
+    MessageBoxA(nullptr, ("The game had to stop. Your last save is safe.\n\nDetails are in log.txt, next to the game:\n" + reason).c_str(),
+                "Gatcha Force", MB_OK | MB_ICONERROR);
+#endif
+  end_process(3);
 }
 
 // ---- Lo que pide el código traducido --------------------------------------------------------
@@ -1561,17 +1608,17 @@ bool Guest::on_host_call(CPUState* cpu, u32 address) {
     g.last_sdk_lr_ = cpu->lr;
   }
   const size_t i = size_t(hook - kHooks);
-  if (g.fpu_test && address == 0x80224094u) {
+  if (g.fpu_test && address == GA(0x80224094u)) {
     // --prueba-fpu: en GXInit (OSInit hecho, hilos del SDK iniciados) se pasa a la prueba.
     cpu->pc = kFpuTestEntry;
     return true;
   }
-  if (g.dvd_test && address == 0x80224094u) {
+  if (g.dvd_test && address == GA(0x80224094u)) {
     // --prueba-disco: en GXInit (OSInit y DVDInit hechos) se pasa a la prueba.
     cpu->pc = kDvdTestEntry;
     return true;
   }
-  if (g.alarm_test && address == 0x8020D798u) {
+  if (g.alarm_test && address == GA(0x8020D798u)) {
     // --prueba-alarmas: en DVDInit (OSInit ya ha iniciado hilos y alarmas) se pasa a la prueba.
     cpu->pc = kTestEntry;
     return true;
@@ -1604,7 +1651,7 @@ void Guest::on_external_write(CPUState* cpu, u32 ea, u64 value, u8 size) {
   }
   // GXInit escribe 0 en el selector de contadores de CP (CC000006) con sth r12,6(r3): sin
   // contadores de rendimiento no hace nada (aprobado: docs/RUNTIME-NATIVO.md 17.13).
-  if (ea == 0xCC000006u && cpu->pc == 0x80224798u)
+  if (ea == 0xCC000006u && cpu->pc == GA(0x80224798u))
     return;
   char text[200];
   std::snprintf(text, sizeof text, "escritura de hardware sin sustituir: %08X (%s), %u bytes, valor %0*" PRIX64,

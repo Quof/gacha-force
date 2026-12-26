@@ -10,6 +10,7 @@
 // OSContext (os/OSContext.h de aurora): gpr 0x000, cr 0x080, lr 0x084, ctr 0x088, xer 0x08C,
 // fpr 0x090, fpscr 0x190 (mitad baja en 0x194), srr0 0x198, srr1 0x19C, state 0x1A2 (FPSAVED 1,
 // EXC 2), gqr 0x1A4, psf 0x1C8.
+#include "../region.hpp"
 #include "sdk.hpp"
 
 #include "../guest.hpp"
@@ -22,7 +23,7 @@ constexpr uint32_t kCr = 0x80, kLr = 0x84, kCtr = 0x88, kXer = 0x8C, kSrr0 = 0x1
 constexpr uint16_t kStateExc = 0x02;
 constexpr uint32_t kFpuContext = 0x800000D8u;
 // OSDisableInterrupts (802037B4-802037C0): si se interrumpió dentro, se repite desde el principio.
-constexpr uint32_t kRasBegin = 0x802037B4u, kRasEnd = 0x802037C0u;
+constexpr uint32_t kRasBegin = GA(0x802037B4u), kRasEnd = GA(0x802037C0u);
 
 // u32 OSSaveContext(OSContext*) — 80200CE4. Como el original: r13-r31 (stmw), GQR1-7, CR, LR
 // (también como srr0), MSR como srr1, CTR, XER, r1, r2 y gpr[3] = 1, para que al retomarlo con

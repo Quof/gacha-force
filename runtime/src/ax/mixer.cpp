@@ -313,6 +313,9 @@ Missing Mixer::mix(const Memory& memory, const Frame& f) {
         s = clamp16((int32_t(s) * v.env.volume) >> 15);
         v.env.volume = int16_t(v.env.volume + v.env.delta);
       }
+      if (const int32_t gain = ((v.addr.format >> 2) & 3) == 0 ? f.effect_gain : f.stream_gain; gain != 0x8000)
+        for (int16_t& s : samples)
+          s = int16_t((int32_t(s) * gain) >> 15);
       if (v.lpf.on)
         for (int16_t& s : samples)
           v.lpf.yn1 = s = clamp16((int32_t(v.lpf.a0) * s + int32_t(v.lpf.b0) * v.lpf.yn1) >> 15);

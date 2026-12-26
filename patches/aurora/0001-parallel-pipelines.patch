@@ -1,0 +1,187 @@
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include <algorithm>
+ #include <atomic>
++#include <chrono>
+ #include <condition_variable>
+ #include <deque>
+ #include <filesystem>
+@@ -24,6 +25,7 @@
+ #include <ranges>
+ #include <variant>
+ #include <thread>
++#include <vector>
+ 
+ #include <SDL3/SDL_iostream.h>
+ #include <absl/container/flat_hash_map.h>
+@@ -80,7 +82,7 @@
+ #else
+ constexpr size_t BuildPipelinesPerFrame = 1;
+ #endif
+-static std::thread g_pipelineThread;
++static std::vector<std::thread> g_pipelineThreads;
+ static std::atomic_bool g_pipelineThreadEnd = false;
+ static std::condition_variable g_pipelineQueueCv;
+ static std::condition_variable g_pipelineReadyCv;
+@@ -90,6 +92,8 @@
+ static std::deque<PendingPipeline> g_pipelineQueue;
+ static std::deque<PendingPipeline> g_backgroundPipelineQueue;
+ static absl::flat_hash_set<PipelineRef> g_pendingPipelines;
++// Requested by a blocking draw: get_pipeline waits for these instead of skipping the draw.
++static absl::flat_hash_set<PipelineRef> g_awaitedPipelines;
+ static std::atomic_bool g_gpuCachePrunePending = false;
+ 
+ static sqlite3* g_pipelineCacheDb = nullptr;
+@@ -456,7 +460,6 @@
+ 
+   const bool blocking = priority == PipelinePriority::Blocking;
+   bool notifyWorker = false;
+-  bool pipelineReady = false;
+   bool createdPipeline = false;
+   uint32_t pipelineCount = 0;
+   bool queued = false;
+@@ -464,7 +467,7 @@
+     std::scoped_lock guard{g_pipelineMutex};
+     auto pipelineIt = g_pipelines.find(runtimeKey);
+     if (pipelineIt != g_pipelines.end()) {
+-      pipelineReady = true;
++      // Ready.
+     } else if (g_pendingPipelines.contains(runtimeKey)) {
+       if (blocking && !g_hasPipelineThread) {
+         auto pending = take_pending_pipeline(runtimeKey);
+@@ -472,7 +475,6 @@
+           auto result = pending->create();
+           pipelineCount = result.pipeline_count();
+           g_pipelines.try_emplace(runtimeKey, std::move(result));
+-          pipelineReady = true;
+           g_pipelinesPerFrame += std::max(1u, pipelineCount);
+           createdPipeline = true;
+           queued = true;
+@@ -480,12 +482,14 @@
+       } else {
+         promote_pending_pipeline(runtimeKey, priority);
+         notifyWorker = priority != PipelinePriority::Background;
++        if (blocking) {
++          g_awaitedPipelines.insert(runtimeKey);
++        }
+       }
+     } else if (!g_hasPipelineThread && (blocking || g_pipelinesPerFrame < BuildPipelinesPerFrame)) {
+       auto result = cb();
+       pipelineCount = result.pipeline_count();
+       g_pipelines.try_emplace(runtimeKey, std::move(result));
+-      pipelineReady = true;
+       g_pipelinesPerFrame += std::max(1u, pipelineCount);
+       createdPipeline = true;
+     } else {
+@@ -505,6 +509,9 @@
+         break;
+       }
+       g_pendingPipelines.insert(runtimeKey);
++      if (blocking) {
++        g_awaitedPipelines.insert(runtimeKey);
++      }
+       ++queuedPipelines;
+       notifyWorker = true;
+     }
+@@ -518,10 +525,8 @@
+     g_pipelineQueueCv.notify_one();
+   }
+ 
+-  if (blocking && !pipelineReady) {
+-    std::unique_lock lock{g_pipelineMutex};
+-    g_pipelineReadyCv.wait(lock, [=] { return g_pipelines.contains(runtimeKey) || g_pipelineThreadEnd; });
+-  }
++  // A blocking draw does not wait here but when its pass is encoded (get_pipeline): by then every
++  // pipeline of the frame is queued and the workers compile them at the same time.
+   return runtimeKey;
+ }
+ 
+@@ -960,17 +965,14 @@
+   tracy::SetThreadName("Pipeline compilation thread");
+ #endif
+ 
+-  bool hasMore = false;
+   while (g_hasPipelineThread || g_pipelinesPerFrame < BuildPipelinesPerFrame) {
+     PendingPipeline pending;
+     {
+       std::unique_lock lock{g_pipelineMutex};
+       if (g_hasPipelineThread) {
+-        if (!hasMore) {
+-          g_pipelineQueueCv.wait(lock, [] {
+-            return !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd;
+-          });
+-        }
++        g_pipelineQueueCv.wait(lock, [] {
++          return !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty() || g_pipelineThreadEnd;
++        });
+       } else if (g_pipelineQueue.empty() && g_backgroundPipelineQueue.empty()) {
+         return;
+       }
+@@ -987,7 +989,7 @@
+       std::lock_guard lock{g_pipelineMutex};
+       g_pipelines.try_emplace(pending.hash, std::move(result));
+       g_pendingPipelines.erase(pending.hash);
+-      hasMore = !g_pipelineQueue.empty() || !g_backgroundPipelineQueue.empty();
++      g_awaitedPipelines.erase(pending.hash);
+     }
+     if (!g_hasPipelineThread) {
+       g_pipelinesPerFrame += std::max(1u, pipelineCount);
+@@ -1146,7 +1148,11 @@
+     g_hasPipelineThread = false;
+   } else {
+     g_hasPipelineThread = true;
+-    g_pipelineThread = std::thread(pipeline_worker);
++    // Half the logical cores, so the game, the driver and the rest of the system keep running.
++    const unsigned workers = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u);
++    for (unsigned i = 0; i < workers; ++i) {
++      g_pipelineThreads.emplace_back(pipeline_worker);
++    }
+   }
+ 
+   const size_t loadedCount = load_pipeline_cache();
+@@ -1162,10 +1168,16 @@
+ 
+ void shutdown_pipeline_cache() {
+   if (g_hasPipelineThread) {
+-    g_pipelineThreadEnd = true;
++    {
++      std::lock_guard lock{g_pipelineMutex};
++      g_pipelineThreadEnd = true;
++    }
+     g_pipelineQueueCv.notify_all();
+     g_pipelineReadyCv.notify_all();
+-    g_pipelineThread.join();
++    for (auto& thread : g_pipelineThreads) {
++      thread.join();
++    }
++    g_pipelineThreads.clear();
+   }
+   g_hasPipelineThread = false;
+ 
+@@ -1180,6 +1192,7 @@
+   g_pipelineQueue.clear();
+   g_backgroundPipelineQueue.clear();
+   g_pendingPipelines.clear();
++  g_awaitedPipelines.clear();
+ 
+   queuedPipelines = 0;
+   createdPipelines = 0;
+@@ -1201,7 +1214,15 @@
+ }
+ 
+ bool get_pipeline(PipelineRef ref, CompiledPipeline& pipeline) {
+-  std::lock_guard guard{g_pipelineMutex};
++  std::unique_lock guard{g_pipelineMutex};
++  if (g_hasPipelineThread && g_awaitedPipelines.contains(ref)) {
++    const auto start = std::chrono::steady_clock::now();
++    g_pipelineReadyCv.wait(guard, [=] { return !g_awaitedPipelines.contains(ref) || g_pipelineThreadEnd; });
++    const std::chrono::duration<double, std::milli> waited = std::chrono::steady_clock::now() - start;
++    if (waited.count() > 34.0) {
++      Log.info("Waited {:.0f} ms for new shaders", waited.count());
++    }
++  }
+   const auto it = g_pipelines.find(ref);
+   if (it == g_pipelines.end() || !it->second.main) {
+     return false;

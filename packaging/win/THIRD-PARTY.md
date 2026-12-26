@@ -4,12 +4,12 @@ There is nothing of Gotcha Force here: no executable, archives, sound, textures 
 The program makes `code-en.dll` or `code-ja.dll` (and, if asked to, the language packs) on the player's
 computer from their own disc. There is no BIOS or IPL of the GameCube either.
 
-The source code of the program is at https://github.com/Quof/gatcha-force (GPL-3.0), a version of
+The source code of the program is at https://github.com/Quof/gatcha-force-windows (GPL-3.0), a version of
 https://github.com/Crosus97/gatcha-force. How each part is built is in `runtime/` and `tools/win/`.
 
 | Component | Files | Licence | Source |
 |---|---|---|---|
-| Gatcha Force | `Gatcha Force.exe`, `gatcha-en.dll`, `gatcha-ja.dll`, `build/module/`, `build/hooks-*.txt` | GPL-3.0-or-later | https://github.com/Quof/gatcha-force |
+| Gatcha Force | `Gatcha Force.exe`, `gatcha-en.dll`, `gatcha-ja.dll`, `build/module/`, `build/hooks-*.txt` | GPL-3.0-or-later | https://github.com/Quof/gatcha-force-windows |
 | GXRuntime (RecompCore, with patches) | `build/module/GXRuntime/` and the two libraries | GPL-3.0-or-later | https://github.com/ExpansionPak/RecompCore, `patches/DolRecomp/` |
 | DolRecomp (with patches) | `build/dolrecomp.exe` | GPL-3.0 | https://github.com/ExpansionPak/DolRecomp, `patches/DolRecomp/` |
 | Dolphin (sound mixing sums, adapted) | the two libraries | GPL-2.0-or-later | https://github.com/dolphin-emu/dolphin |

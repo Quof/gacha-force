@@ -1,15 +1,15 @@
 # Gotcha Force for Windows
 
 An unofficial native Windows version of *Gotcha Force* (Capcom, GameCube, 2003), made by static recompilation.
-It is a fork of [Crosus97/gatcha-force](https://github.com/Crosus97/gatcha-force), whose native runtime does most
-of the work; this fork adds a playable Windows build on top of it.
+It is built on [Crosus97/gatcha-force](https://github.com/Crosus97/gatcha-force), whose native runtime does most of
+the work; this project adds a playable Windows build on top of it.
 
 **There is no game here, nor in the downloads.** You need your own disc image, USA (`GG4E08`) or Japanese
 (`GG4J08`), as an `.iso` or `.rvz` file.
 
 ## How to play
 
-1. Download the zip from [Releases](https://github.com/Quof/gatcha-force/releases) and extract the whole folder
+1. Download the zip from [Releases](https://github.com/Quof/gatcha-force-windows/releases) and extract the whole folder
    somewhere you can write to, like your documents.
 2. Put your disc image in its `iso` folder. Any file name will do.
 3. Open `Gatcha Force.exe`. The first time, it translates the game from your disc and builds it on your computer.
@@ -42,15 +42,15 @@ a graphics card with DirectX 12.
 ## State
 
 Story battles, saves, both languages and the options above have been tried. Whole playthroughs, the later story and
-local multiplayer have had little or no testing: reports are welcome in Issues. Only Windows is tested in this fork.
+local multiplayer have had little or no testing: reports are welcome in Issues. Only Windows is tested here.
 
 ## Building it
 
 With [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), CMake 3.25, Ninja, Python and Git:
 
 ```sh
-git clone --recurse-submodules=lib/aurora --recurse-submodules=lib/DolRecomp https://github.com/Quof/gatcha-force.git
-cd gatcha-force
+git clone --recurse-submodules=lib/aurora --recurse-submodules=lib/DolRecomp https://github.com/Quof/gatcha-force-windows.git
+cd gatcha-force-windows
 cmake -S runtime -B build/win-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ninja -C build/win-mingw gatcha-launcher gatcha_dolrecomp
 tools/win/release.sh build/win-mingw <llvm-mingw folder> <output folder>
@@ -71,8 +71,8 @@ GPL-3.0-or-later (`LICENSE`). By [Crosus97](https://github.com/Crosus97/gatcha-f
 [DolRecomp](https://github.com/ExpansionPak/DolRecomp), [aurora](https://github.com/encounter/aurora),
 [Dawn](https://dawn.googlesource.com/dawn), [nod](https://github.com/encounter/nod),
 [SDL](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui) and parts of
-[Dolphin](https://dolphin-emu.org); the whole list is in `packaging/win/THIRD-PARTY.md`. The Windows changes of this
-fork were written with Claude Code.
+[Dolphin](https://dolphin-emu.org); the whole list is in `packaging/win/THIRD-PARTY.md`. The Windows changes of
+this project were written with Claude Code.
 
 *Gotcha Force* belongs to Capcom. This project has no relation with Capcom or Nintendo.
 

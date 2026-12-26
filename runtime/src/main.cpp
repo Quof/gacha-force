@@ -333,8 +333,8 @@ std::vector<Binding> default_triggers() {
   const auto& c = aurora::pad::controls();
   using Axis = PhysicalInput::GamepadAxis;
   using Button = PhysicalInput::GamepadButton;
-  return {{.input = {.control = Axis{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, Axis::Direction::Positive}}, .target = c.l, .held = {}, .threshold = 0.4f},
-          {.input = {.control = Axis{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, Axis::Direction::Positive}}, .target = c.r, .held = {}, .threshold = 0.4f},
+  return {{.input = {.control = Axis{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, Axis::Direction::Positive}}, .target = c.l, .held = {}, .threshold = kTriggerPoint},
+          {.input = {.control = Axis{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, Axis::Direction::Positive}}, .target = c.r, .held = {}, .threshold = kTriggerPoint},
           {.input = {.control = Button{SDL_GAMEPAD_BUTTON_MISC3}}, .target = c.l, .held = {}},
           {.input = {.control = Button{SDL_GAMEPAD_BUTTON_MISC4}}, .target = c.r, .held = {}}};
 }
@@ -363,7 +363,7 @@ void update_pads(App& app) {
 }
 
 // --test-pad: a gamepad for SDL that does not exist. For each control of the GameCube, pushes what is bound
-// to it (the triggers, half way) and looks at what the game would get.
+// to it (the triggers, just past the point where they count) and looks at what the game would get.
 void push_test_pad(long frame, const std::string& id) {
   static SDL_Joystick* joystick = nullptr;
   static bool tried = false;
@@ -438,7 +438,7 @@ void push_test_pad(long frame, const std::string& id) {
         SDL_SetJoystickVirtualButton(joystick, button->button, true);
       else if (const auto* axis = b.input.control.get_if<PhysicalInput::GamepadAxis>())
         SDL_SetJoystickVirtualAxis(joystick, axis->axis,
-                                   trigger(axis->axis)                                          ? 0
+                                   trigger(axis->axis) ? Sint16(-32768 + 65535 * std::min(b.threshold + 0.03f, 1.f))
                                    : axis->direction == PhysicalInput::GamepadAxis::Direction::Negative ? -32768
                                                                                                         : 32767);
     }

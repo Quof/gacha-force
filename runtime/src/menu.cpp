@@ -304,6 +304,9 @@ std::string bound_to(const pad::ProfileTarget& target, const Control& c, SDL_Gam
 void rebind(const pad::ProfileTarget& target, const Control& c, const binding::PhysicalInput& input) {
   const binding::ControlId id = pad::controls().*c.id;
   binding::Binding fresh{.input = input, .target = id, .held = {}, .scale = c.direction < 0 ? -1.f : 1.f};
+  if (const auto* axis = input.control.get_if<Axis>();
+      axis && (axis->axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis->axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+    fresh.threshold = kTriggerPoint;
   std::vector<binding::Binding> list;
   for (const auto& b : pad::bindings_for_control(target, id)) {
     const auto* axis = b.input.control.get_if<Axis>();

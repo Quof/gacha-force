@@ -12,6 +12,8 @@ struct SDL_Window;
 
 namespace gatcha {
 
+constexpr float kTriggerPoint = 0.4f;  // how far a trigger goes to count as pressed
+
 struct App {
   Settings settings;
   Guest* guest = nullptr;

@@ -172,8 +172,12 @@ std::unique_ptr<Progress> g_packs;  // language packs being made, or just made
 
 // With the disc of the other version, once, both languages are in the lang folder for good.
 void add_language(App& app) {
-  if (g_packs && g_packs->finished && g_packs->ok)
+  if (g_packs && g_packs->finished && g_packs->ok) {
+    note(T("Added. The new voices can be chosen after closing the game and opening it again. The first time with the texts in the other "
+           "language, the game is prepared again, which takes from one to several minutes.",
+           "追加しました。新しい音声はゲームを再起動すると選べます。もう一方の言語のテキストを初めて使うときは、もう一度準備が必要です (1分から数分)。"));
     return;
+  }
   if (g_packs && !g_packs->finished) {
     ImGui::ProgressBar(float(g_packs->done) / float(std::max(1, g_packs->total.load())), {-1, 0},
                        T("Copying the other language...", "もう一方の言語をコピー中..."));
@@ -707,7 +711,7 @@ void menu_draw(App& app) {
     // Page Up, Page Down and the shoulder buttons change page.
     static int page = 0;
     int wanted = -1;
-    if (!binding::capturing()) {
+    if (!binding::capturing() && ImGui::GetTime() >= g_ignore_until) {  // nor with the key just bound
       const int count = int(std::size(pages));
       if (ImGui::IsKeyPressed(ImGuiKey_PageDown, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))
         wanted = (page + 1) % count;

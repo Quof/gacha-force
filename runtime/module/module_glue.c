@@ -1,12 +1,19 @@
-/* Interfaz del módulo GG4E08 con el runtime nativo (gg4e08_module.h). */
+/* What the library of translated code gives the runtime (gg4e08_module.h). */
 #include "generated.h"
 #include "dol_info.h"
 #include "gg4e08_module.h"
 
-u32 gatcha_module_entry_point(void) { return DOLRECOMP_ENTRY_POINT; }
+#if defined(_WIN32)
+__declspec(dllexport)
+#else
+__attribute__((visibility("default")))
+#endif
+const GatchaCode* gatcha_code(void);
 
-int gatcha_module_call(CPUState* ctx, u32 address) { return dolrecomp_call(ctx, address); }
+static int call(CPUState* ctx, u32 address) { return dolrecomp_call(ctx, address); }
 
-u32 gatcha_module_dol_size(void) { return GATCHA_DOL_SIZE; }
-
-u64 gatcha_module_dol_fnv1a64(void) { return GATCHA_DOL_FNV1A64; }
+const GatchaCode* gatcha_code(void) {
+  static const GatchaCode code = {GATCHA_CODE_VERSION, sizeof(CPUState),   DOLRECOMP_ENTRY_POINT,
+                                  GATCHA_DOL_SIZE,     GATCHA_DOL_FNV1A64, &call};
+  return &code;
+}

@@ -151,6 +151,7 @@ bool GameData::open(const std::string& image, const std::string& pack_folder, La
   for (int l = 0; l < kLanguages; ++l)
     texts_[l] = voices_[l] = archive[0][l].present;
   if (!texts_[text]) {
+    other_version_ = true;
     error = std::string("this disc image is the ") + (disc_language_ == kEnglish ? "USA" : "Japanese") +
             " version and the language pack lang/" + kLanguageCode[text] + ".gfpack is missing";
     return false;

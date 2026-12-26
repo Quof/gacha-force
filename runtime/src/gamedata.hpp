@@ -33,6 +33,8 @@ public:
 
   bool voices_available(Language l) const { return voices_[l]; }
   bool text_available(Language l) const { return texts_[l]; }
+  // After open failed: the image is good, but of the other version, whose texts are the only ones there are.
+  bool other_version() const { return other_version_; }
   void set_voice(Language l) {
     if (voices_[l])
       voice_.store(l, std::memory_order_relaxed);
@@ -87,7 +89,7 @@ private:
   Disc disc_;
   Language disc_language_ = kEnglish;
   std::unique_ptr<Pack> packs_[kLanguages];
-  bool voices_[kLanguages]{}, texts_[kLanguages]{};
+  bool voices_[kLanguages]{}, texts_[kLanguages]{}, other_version_ = false;
   std::atomic<int> voice_{kEnglish};
   std::vector<uint8_t> boot_, bi2_, dol_, fst_, memory_;
   std::vector<Segment> segments_;

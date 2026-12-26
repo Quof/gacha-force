@@ -19,6 +19,8 @@ struct App {
   SDL_Window* window = nullptr;
   std::string base;          // folder of the program, with a trailing separator
   std::string card_path;
+  std::string disc_path;     // image in use
+  std::string packs;         // folder of the language packs, with a trailing separator
   std::string backend;
   bool menu_open = false;
   bool focused = true;
@@ -35,6 +37,7 @@ struct App {
   void apply_controls();
   double display_rate() const;  // images per second to show: 60, or more with added frames
   void apply_voice();
+  static std::string ask_for_disc();  // the system's window to choose a file; empty if cancelled
   std::vector<std::string> card_backups() const;  // newest first, file names
   std::string backup_card() const;                // empty if there was nothing to do
 };

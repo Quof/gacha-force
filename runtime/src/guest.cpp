@@ -235,19 +235,20 @@ void Guest::write64(uint32_t a, uint64_t v) {
 //   entre corchetes son las instrucciones del apploader que lo hacen (docs/RUNTIME-NATIVO.md,
 //   17.7).
 
-bool Guest::load(const GameData& disc, uint32_t console_type, std::string& error) {
+bool Guest::load(const GameData& disc, const GatchaCode& code, uint32_t console_type, std::string& error) {
   disc_ = &disc;
+  code_ = &code;
   const auto boot = disc.boot();
   const auto bi2 = disc.bi2();
   const auto dol = disc.dol();
 
   // El módulo se generó con un main.dol concreto: tiene que ser el de este disco.
-  if (dol.size() != gatcha_module_dol_size() || fnv1a64(dol) != gatcha_module_dol_fnv1a64()) {
+  if (dol.size() != code.dol_size || fnv1a64(dol) != code.dol_fnv1a64) {
     char text[200];
     std::snprintf(text, sizeof text,
                   "el main.dol del disco (%zu bytes, FNV-1a 0x%016" PRIX64
                   ") no es el del módulo (%u bytes, 0x%016" PRIX64 "): vuelve a generar el módulo",
-                  dol.size(), fnv1a64(dol), gatcha_module_dol_size(), gatcha_module_dol_fnv1a64());
+                  dol.size(), fnv1a64(dol), code.dol_size, uint64_t(code.dol_fnv1a64));
     error = text;
     return false;
   }
@@ -368,7 +369,7 @@ bool Guest::load(const GameData& disc, uint32_t console_type, std::string& error
   ctx_.gpr[13] = 0x81465320u;  // SDA del BS2
   // El apploader devuelve el punto de entrada del DOL al cerrarse (RunApploader: pc = r3).
   ctx_.pc = be32(dol, 0xE0);
-  if (ctx_.pc != gatcha_module_entry_point()) {
+  if (ctx_.pc != code.entry_point) {
     error = "el punto de entrada del DOL no coincide con el del módulo";
     return false;
   }
@@ -1464,7 +1465,7 @@ void Guest::dispatch_once() {
     ctx_.pc = ctx_.lr;
     return;
   }
-  if (!gatcha_module_call(&ctx_, ctx_.pc))
+  if (!code_->call(&ctx_, ctx_.pc))
     stop("no hay código traducido en pc");
   if (ctx_.pc == GA(0x80279D20u))  // CRI se queda aquí para siempre (80279D20: b 80279D20)
     stop("ADX: la posición de una voz se ha salido de su búfer (bucle de 80279D20)");

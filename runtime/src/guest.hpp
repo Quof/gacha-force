@@ -12,6 +12,7 @@
 #include "ax/mixer.hpp"
 #include "card.hpp"
 #include "core/cpu.h"
+#include "gg4e08_module.h"
 #include "gxbridge.hpp"
 
 #include <array>
@@ -43,7 +44,8 @@ public:
 
   // Carga el DOL y prepara la memoria baja y los registros como al salir del apploader.
   // `console_type` va a 0x8000002C (lo lee OSInit para "Console Type").
-  bool load(const GameData& disc, uint32_t console_type, std::string& error);
+  // `code`: the translated code made from the main.dol of that disc (codebuild.hpp).
+  bool load(const GameData& disc, const GatchaCode& code, uint32_t console_type, std::string& error);
 
   // Tipos de consola del IPL (enum ConsoleType de Dolphin, Boot_BS2Emu): el de desarrollo que
   // pone Dolphin, para comparar con ModernGekko durante el M0, y el de una consola de venta.
@@ -325,6 +327,7 @@ private:
   };
   std::deque<DvdRequest> dvd_queue_;
   const GameData* disc_ = nullptr;
+  const GatchaCode* code_ = nullptr;
   uint64_t dvd_reads_ = 0, dvd_bytes_ = 0;
 
   struct PadPress {

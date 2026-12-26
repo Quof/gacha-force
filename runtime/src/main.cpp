@@ -21,7 +21,7 @@
 //   --clock-start N   as if the console had been on for N seconds, to test long sessions
 //   --test-background takes keys and gamepads without being the active window
 //   --step-at N       from frame N, picture by picture (with --test-background: see F9 and F10)
-//   --test-pad        a simulated gamepad that pushes A, the stick and a trigger in turns
+//   --test-pad ID     a simulated gamepad (vendor:product in hexadecimal, or 0:0) that uses every control in turns
 //   --only-between    shows the added frames and not the game's, to look for mistakes
 //   --congelar N      stops asking for frames after number N
 //   --prueba-parada N MS   stops the main thread for MS milliseconds at frame N
@@ -29,6 +29,7 @@
 //   --sin-sonido, --volcado-audio FILE (s16 stereo, 32 kHz)
 //   --prueba-alarmas, --prueba-disco, --prueba-fpu, --sin-espera, --console devkit|retail|0xVALUE
 #include "app.hpp"
+#include "codebuild.hpp"
 #include "disc.hpp"
 #include "region.hpp"
 
@@ -153,7 +154,9 @@ std::vector<std::string> disc_candidates(const std::string& base) {
   return found;
 }
 
-std::string ask_for_disc() {
+}  // namespace
+
+std::string App::ask_for_disc() {
 #if defined(_WIN32)
   wchar_t file[4096] = L"";
   OPENFILENAMEW o{};
@@ -169,17 +172,23 @@ std::string ask_for_disc() {
   return {};
 }
 
-// Opens the first image that works; if there is none, asks. Remembers what was chosen.
-bool open_disc(App& app, const std::string& given, const std::string& packs, bool interactive) {
+namespace {
+
+// Opens the first image that works; if there is none, asks. Remembers what was chosen. `other_version`:
+// there is one that works, but only with the other language.
+bool open_disc(App& app, const std::string& given, bool interactive, bool& other_version) {
   const auto language = GATCHA_JAPAN ? GameData::kJapanese : GameData::kEnglish;
   std::string reason, error;
   const auto attempt = [&](const std::string& image) {
     static GameData* data = nullptr;
     delete data;
     data = new GameData;
-    if (!data->open(image, packs, language, error))
+    if (!data->open(image, app.packs, language, error)) {
+      other_version |= data->other_version();
       return false;
+    }
     app.data = data;
+    app.disc_path = image;
     std::printf("[disc] %s\n", image.c_str());
     return true;
   };
@@ -200,6 +209,8 @@ bool open_disc(App& app, const std::string& given, const std::string& packs, boo
     if (reason.empty() && error.find("another game") == std::string::npos)
       reason = to_string(to_path(i).filename()) + ": " + error;
   }
+  if (other_version)
+    return false;
   if (!interactive) {
     std::fprintf(stderr, "no usable disc image. %s\n", reason.c_str());
     return false;
@@ -208,16 +219,91 @@ bool open_disc(App& app, const std::string& given, const std::string& packs, boo
           "and any file name.\n\nIf you have a .7z or .zip, extract it first.\n\nChoose the file in the next window." +
           (reason.empty() ? std::string() : "\n\nWhat was found did not work:\n" + reason));
   for (;;) {
-    const std::string chosen = ask_for_disc();
+    const std::string chosen = App::ask_for_disc();
     if (chosen.empty())
       return false;
-    if (attempt(chosen)) {
+    const bool ok = attempt(chosen);
+    if (ok || other_version) {
       app.settings.disc = chosen;
       app.settings.save();
-      return true;
+      return ok;
     }
     message("That file cannot be used:\n" + error);
   }
+}
+
+// ---- Code of the game ----
+
+// The library with the translated code (codebuild.hpp). The first time it has to be made, which takes some
+// minutes: a window of its own shows how it goes. Null if it could not be made or the player closed it.
+const GatchaCode* prepare_code(App& app) {
+  if (const GatchaCode* code = load_code(app.base, region::kLanguage, app.data->dol()))
+    return code;
+  std::printf("[code] making code-%s from the disc\n", region::kLanguage);
+  std::fflush(stdout);
+  SDL_Window* window = nullptr;
+  SDL_Renderer* renderer = nullptr;
+  constexpr int kWidth = 760, kHeight = 260;
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO) ||
+      !SDL_CreateWindowAndRenderer(GATCHA_JAPAN ? "ガチャフォース - 初回の準備中" : "Gotcha Force - preparing the game", kWidth, kHeight, 0,
+                                   &window, &renderer)) {
+    message(std::string("Cannot open a window: ") + SDL_GetError());
+    return nullptr;
+  }
+  SDL_SetRenderVSync(renderer, 1);
+  Progress progress;
+  const auto t0 = Clock::now();
+  std::thread worker([&] { build_code(app.base, region::kLanguage, app.data->dol(), progress); });
+  const auto line = [&](float y, const std::string& text) {
+    SDL_SetRenderScale(renderer, 2, 2);
+    SDL_RenderDebugText(renderer, 16, y / 2, text.c_str());
+    SDL_SetRenderScale(renderer, 1, 1);
+  };
+  while (!progress.finished) {
+    for (SDL_Event e; SDL_PollEvent(&e);)
+      if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        progress.cancel = true;
+    const int done = progress.done, total = progress.total;
+    const double part = total > 1 ? double(done) / total : 0;
+    const double seconds = std::chrono::duration<double>(Clock::now() - t0).count();
+    SDL_SetRenderDrawColor(renderer, 24, 28, 44, 255);
+    SDL_RenderClear(renderer);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    line(28, "Preparing Gotcha Force from your disc");
+    SDL_SetRenderDrawColor(renderer, 170, 178, 200, 255);
+    line(62, "This is only done once.");
+    std::string left = "Reading the disc...";
+    if (progress.cancel)
+      left = "Stopping...";
+    else if (part >= 1)
+      left = "Almost done...";
+    else if (part > 0.04)
+      left = "About " + (seconds / part * (1 - part) > 90 ? std::to_string(int(seconds / part * (1 - part) / 60 + 0.5)) + " minutes left"
+                                                          : std::to_string(int(seconds / part * (1 - part) / 10 + 1) * 10) + " seconds left");
+    else if (part > 0)
+      left = "Building...";
+    line(186, left);
+    line(216, "Close this window to stop.");
+    const SDL_FRect frame{32, 112, kWidth - 64, 44}, bar{36, 116, float((kWidth - 72) * std::min(part, 1.0)), 36};
+    SDL_SetRenderDrawColor(renderer, 90, 98, 128, 255);
+    SDL_RenderRect(renderer, &frame);
+    SDL_SetRenderDrawColor(renderer, 240, 170, 40, 255);
+    SDL_RenderFillRect(renderer, &bar);
+    SDL_RenderPresent(renderer);
+    SDL_Delay(15);
+  }
+  worker.join();
+  SDL_DestroyRenderer(renderer);
+  SDL_DestroyWindow(window);
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  std::printf("[code] %s after %.1f s\n", progress.ok ? "made" : "not made",
+              std::chrono::duration<double>(Clock::now() - t0).count());
+  if (progress.cancel && !progress.ok)
+    return nullptr;
+  const GatchaCode* const code = progress.ok ? load_code(app.base, region::kLanguage, app.data->dol()) : nullptr;
+  if (!code)
+    message("The game could not be prepared.\n\n" + (progress.ok ? std::string("The new library does not load: ") + SDL_GetError() : progress.error()));
+  return code;
 }
 
 // ---- Controls ----
@@ -239,6 +325,18 @@ std::vector<Binding> default_keys() {
   key(SDL_SCANCODE_KP_8, c.rightY), key(SDL_SCANCODE_KP_5, c.rightY, -1.f), key(SDL_SCANCODE_KP_6, c.rightX),
       key(SDL_SCANCODE_KP_4, c.rightX, -1.f);
   return list;
+}
+
+// aurora only takes L and R from the triggers when they are pulled to the end, and the menu showed them as
+// not used. Half way is enough here. The two buttons are the click at the end of the GameCube triggers.
+std::vector<Binding> default_triggers() {
+  const auto& c = aurora::pad::controls();
+  using Axis = PhysicalInput::GamepadAxis;
+  using Button = PhysicalInput::GamepadButton;
+  return {{.input = {.control = Axis{SDL_GAMEPAD_AXIS_LEFT_TRIGGER, Axis::Direction::Positive}}, .target = c.l, .held = {}, .threshold = 0.4f},
+          {.input = {.control = Axis{SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, Axis::Direction::Positive}}, .target = c.r, .held = {}, .threshold = 0.4f},
+          {.input = {.control = Button{SDL_GAMEPAD_BUTTON_MISC3}}, .target = c.l, .held = {}},
+          {.input = {.control = Button{SDL_GAMEPAD_BUTTON_MISC4}}, .target = c.r, .held = {}}};
 }
 
 // Controllers of aurora (SDL3) → the copy that the native PADRead gives the game.
@@ -264,15 +362,19 @@ void update_pads(App& app) {
       PADControlMotor(i, motor[i] = m);
 }
 
-// --test-pad: a gamepad for SDL that does not exist.
-void push_test_pad(long frame) {
+// --test-pad: a gamepad for SDL that does not exist. For each control of the GameCube, pushes what is bound
+// to it (the triggers, half way) and looks at what the game would get.
+void push_test_pad(long frame, const std::string& id) {
   static SDL_Joystick* joystick = nullptr;
   static bool tried = false;
+  static long start = 0;
   if (!tried && frame > 30) {
     tried = true;
     SDL_VirtualJoystickDesc desc;
     SDL_INIT_INTERFACE(&desc);
     desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.vendor_id = Uint16(std::strtoul(id.c_str(), nullptr, 16));
+    desc.product_id = Uint16(std::strtoul(id.substr(std::min(id.find(':') + 1, id.size())).c_str(), nullptr, 16));
     desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
     desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     desc.name = "Test gamepad";
@@ -280,23 +382,77 @@ void push_test_pad(long frame) {
       std::printf("[test-pad] rumble %u %u\n", low, high);
       return true;
     };
-    if (const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc))
-      joystick = SDL_OpenJoystick(id);
+    if (const SDL_JoystickID j = SDL_AttachVirtualJoystick(&desc))
+      joystick = SDL_OpenJoystick(j);
+    start = frame + 30;
+    for (uint32_t p = 0; p < PAD_CHANMAX; ++p)
+      aurora::pad::set_port_auto(p);
     std::printf("[test-pad] %s\n", joystick ? "attached" : SDL_GetError());
   }
-  if (!joystick)
+  if (!joystick || frame < start)
     return;
-  const long step = frame / 60 % 4;
-  SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, step == 0);
-  SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, step == 1 ? 32767 : 0);
-  SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, step == 2 ? 32767 : -32768);
-  if (frame % 60 == 40) {
+  const auto& c = aurora::pad::controls();
+  const struct {
+    const char* name;
+    aurora::binding::ControlId id;
+    uint16_t button;
+    s8 PADStatus::*stick;
+    int direction;
+  } kTests[] = {{"A", c.a, PAD_BUTTON_A, nullptr, 0},         {"B", c.b, PAD_BUTTON_B, nullptr, 0},
+                {"X", c.x, PAD_BUTTON_X, nullptr, 0},         {"Y", c.y, PAD_BUTTON_Y, nullptr, 0},
+                {"L", c.l, PAD_TRIGGER_L, nullptr, 0},        {"R", c.r, PAD_TRIGGER_R, nullptr, 0},
+                {"Z", c.z, PAD_TRIGGER_Z, nullptr, 0},        {"START", c.start, PAD_BUTTON_START, nullptr, 0},
+                {"up", c.up, PAD_BUTTON_UP, nullptr, 0},      {"down", c.down, PAD_BUTTON_DOWN, nullptr, 0},
+                {"left", c.left, PAD_BUTTON_LEFT, nullptr, 0}, {"right", c.right, PAD_BUTTON_RIGHT, nullptr, 0},
+                {"stick up", c.leftY, 0, &PADStatus::stickY, 1},      {"stick down", c.leftY, 0, &PADStatus::stickY, -1},
+                {"stick right", c.leftX, 0, &PADStatus::stickX, 1},   {"stick left", c.leftX, 0, &PADStatus::stickX, -1},
+                {"C up", c.rightY, 0, &PADStatus::substickY, 1},      {"C down", c.rightY, 0, &PADStatus::substickY, -1},
+                {"C right", c.rightX, 0, &PADStatus::substickX, 1},   {"C left", c.rightX, 0, &PADStatus::substickX, -1}};
+  const size_t n = size_t(frame - start) / 12;
+  if (n >= std::size(kTests))
+    return;
+  const auto& t = kTests[n];
+  uint32_t port = 0;
+  const auto is_test = [&](uint32_t p) {
+    const int32_t i = PADGetIndexForPort(p);
+    SDL_Gamepad* const g = i < 0 ? nullptr : PADGetSDLGamepadForIndex(uint32_t(i));
+    return g && SDL_GetGamepadID(g) == SDL_GetJoystickID(joystick);
+  };
+  while (port < 4 && !is_test(port))
+    ++port;
+  if (port == 4)
+    return;
+  const auto trigger = [](int axis) { return axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; };
+  for (int i = 0; i < SDL_GAMEPAD_BUTTON_COUNT; ++i)
+    SDL_SetJoystickVirtualButton(joystick, i, false);
+  for (int i = 0; i < SDL_GAMEPAD_AXIS_COUNT; ++i)
+    SDL_SetJoystickVirtualAxis(joystick, i, trigger(i) ? -32768 : 0);
+  const auto target = aurora::pad::ProfileTarget::controller(aurora::pad::port_controller(port));
+  std::string label;
+  for (const Binding& b : aurora::pad::bindings_for_control(target, t.id)) {
+    if (t.direction != 0 && (b.scale > 0) != (t.direction > 0))
+      continue;
+    label = aurora::binding::input_label(b.input, PADGetSDLGamepadForIndex(uint32_t(std::max(PADGetIndexForPort(port), 0))));
+    if ((frame - start) % 12 < 8) {
+      if (const auto* button = b.input.control.get_if<PhysicalInput::GamepadButton>())
+        SDL_SetJoystickVirtualButton(joystick, button->button, true);
+      else if (const auto* axis = b.input.control.get_if<PhysicalInput::GamepadAxis>())
+        SDL_SetJoystickVirtualAxis(joystick, axis->axis,
+                                   trigger(axis->axis)                                          ? 0
+                                   : axis->direction == PhysicalInput::GamepadAxis::Direction::Negative ? -32768
+                                                                                                        : 32767);
+    }
+    break;
+  }
+  if ((frame - start) % 12 == 7) {
     PADStatus status[PAD_CHANMAX];
     PADRead(status);
-    for (uint32_t p = 0; p < PAD_CHANMAX; ++p)
-      if (PADGetName(p))
-        std::printf("[test-pad] step %ld, player %u: err %d buttons %04X stick %d,%d R %u (%s)\n", step, p + 1, status[p].err,
-                    status[p].button, status[p].stickX, status[p].stickY, status[p].triggerRight, PADGetName(p));
+    const PADStatus& s = status[port];
+    const bool ok = t.stick ? s.*t.stick * t.direction > 40 && s.button == 0 : (s.button & 0x1FFF) == t.button;
+    std::printf("[test-pad] %-11s <- %-22s %s (buttons %04X, stick %d,%d, C %d,%d, triggers %u,%u)\n", t.name,
+                label.empty() ? "NOT BOUND" : label.c_str(), ok ? "ok" : "WRONG", s.button, s.stickX, s.stickY, s.substickX,
+                s.substickY, s.triggerLeft, s.triggerRight);
+    std::fflush(stdout);
   }
 }
 
@@ -400,6 +556,7 @@ void App::apply_controls() {
   for (uint32_t p = 0; p < 4; ++p)
     aurora::pad::set_default_keyboard_bindings(p, int(p) == settings.keyboard_player - 1 ? default_keys()
                                                                                          : std::vector<Binding>{});
+  aurora::pad::set_default_controller_bindings(default_triggers());
   const u16 strength = u16(settings.rumble_strength * 65535 / 100);
   for (uint32_t p = 0; p < 4; ++p)
     if (PADSupportsRumbleIntensity(p))
@@ -454,10 +611,12 @@ int run(int argc, char* argv[]) {
   app.base = b ? b : "";
   const bool no_console = log_to_file(app.base);
 
-  std::string iso, packs = app.base + "lang/", user = app.base + "user/", gx_dump_dir, pad_script, sound_dump;
+  app.packs = app.base + "lang/";
+  std::string iso, user = app.base + "user/", gx_dump_dir, pad_script, sound_dump;
   uint32_t console_type = Guest::kConsoleRetail;
   bool alarm_test = false, idle_sleep = true, dvd_test = false, fpu_test = false, sound = true, use_card = true;
-  bool fullscreen = false, only_between = false, test_pad = false, test_background = false;
+  bool fullscreen = false, only_between = false, test_background = false;
+  std::string test_pad;
   int gx_dump_frames = 0;
   uint16_t seed = 0;
   uint32_t clock_start = 0;
@@ -468,13 +627,13 @@ int run(int argc, char* argv[]) {
     const auto number = [&] { return std::strtol(argv[++i], nullptr, 0); };
     if (a == "--iso" && more(1)) iso = argv[++i];
     else if (a == "--language" && more(1)) ++i;
-    else if (a == "--packs" && more(1)) packs = std::string(argv[++i]) + "/";
+    else if (a == "--packs" && more(1)) app.packs = std::string(argv[++i]) + "/";
     else if (a == "--user" && more(1)) user = std::string(argv[++i]) + "/";
     else if (a == "--card" && more(1)) app.card_path = argv[++i];
     else if (a == "--no-card") use_card = false;
     else if (a == "--fullscreen") fullscreen = true;
     else if (a == "--only-between") only_between = true;
-    else if (a == "--test-pad") test_pad = true;
+    else if (a == "--test-pad" && more(1)) test_pad = argv[++i];
     else if (a == "--clock-start" && more(1)) clock_start = uint32_t(number());
     else if (a == "--step-at" && more(1)) step_at = number();
     else if (a == "--test-background") test_background = true;
@@ -508,13 +667,24 @@ int run(int argc, char* argv[]) {
   const bool first_time = !settings.load(user + "settings.ini");
   if (fullscreen)
     settings.fullscreen = true;
-  if (!open_disc(app, iso, packs, no_console))
+  bool other_version = false;
+  if (!open_disc(app, iso, no_console, other_version)) {
+    if (!other_version)
+      return 1;
+    // Only a disc of the other version, without language packs: that is the one to play.
+    settings.text_language = GATCHA_JAPAN ? "en" : "ja";
+    settings.save();
+    start_again(argc, argv);
+    return 0;
+  }
+  const GatchaCode* const code = prepare_code(app);
+  if (!code)
     return 1;
 
   static Guest guest;
   app.guest = &guest;
   std::string error;
-  if (!guest.load(*app.data, console_type, error)) {
+  if (!guest.load(*app.data, *code, console_type, error)) {
     message("The game could not be loaded: " + error);
     return 1;
   }
@@ -681,8 +851,8 @@ int run(int argc, char* argv[]) {
       app.fast_forward = forward;
       app.apply_speed();
     }
-    if (test_pad)
-      push_test_pad(game_frames);
+    if (!test_pad.empty())
+      push_test_pad(game_frames, test_pad);
     away = settings.pause_unfocused && !app.focused;
     const bool paused = away || (app.menu_open && settings.pause_in_menu && app.refresh <= 0);
     guest.paused = paused;

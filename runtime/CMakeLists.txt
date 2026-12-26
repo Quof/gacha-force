@@ -33,46 +33,51 @@ if (MINGW)
 endif ()
 add_subdirectory("${GATCHA_ROOT}/lib/aurora" "${CMAKE_BINARY_DIR}/aurora" EXCLUDE_FROM_ALL)
 
-# patches/aurora/*.patch, applied to a copy of the file (lib/ is never modified).
+# patches/aurora/*.patch, each one applied to a copy of the file it changes (lib/ is never modified).
 # 0001: shaders are compiled on several threads, and a frame waits once for all of its own.
+# 0002: on Xbox controllers, B is B and X is X (aurora went by their place on the GameCube controller).
 find_package(Git REQUIRED)
-set(_aurora_patch "${GATCHA_ROOT}/patches/aurora/0001-parallel-pipelines.patch")
-set(_aurora_file lib/gfx/pipeline_cache.cpp)
 set(_aurora_copy "${CMAKE_BINARY_DIR}/aurora-patched")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_aurora_patch}" "${GATCHA_ROOT}/lib/aurora/${_aurora_file}")
-file(MAKE_DIRECTORY "${_aurora_copy}/lib/gfx")
-# From git and not from the checkout, whose line endings depend on the machine.
-execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${GATCHA_ROOT}/lib/aurora" show "HEAD:${_aurora_file}"
-                OUTPUT_FILE "${_aurora_copy}/${_aurora_file}" COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND ${CMAKE_COMMAND} -E env "GIT_CEILING_DIRECTORIES=${CMAKE_BINARY_DIR}"
-                        "${GIT_EXECUTABLE}" -c core.autocrlf=false apply --verbose --whitespace=nowarn "${_aurora_patch}"
-                WORKING_DIRECTORY "${_aurora_copy}" RESULT_VARIABLE _r ERROR_VARIABLE _e)
-if (NOT _r EQUAL 0 OR _e MATCHES "Skipped")
-  message(FATAL_ERROR "${_aurora_patch} does not apply:\n${_e}")
-endif ()
-get_target_property(_aurora_sources aurora_gx SOURCES)
-list(FILTER _aurora_sources EXCLUDE REGEX "gfx/pipeline_cache\\.cpp$")
-set_target_properties(aurora_gx PROPERTIES SOURCES "${_aurora_sources}")
-target_sources(aurora_gx PRIVATE "${_aurora_copy}/${_aurora_file}")
-target_include_directories(aurora_gx PRIVATE "${GATCHA_ROOT}/lib/aurora/lib/gfx")
+function(gatcha_patch_aurora patch file target)
+  get_filename_component(_folder "${file}" DIRECTORY)
+  set(_patch "${GATCHA_ROOT}/patches/aurora/${patch}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_patch}" "${GATCHA_ROOT}/lib/aurora/${file}")
+  file(MAKE_DIRECTORY "${_aurora_copy}/${_folder}")
+  # From git and not from the checkout, whose line endings depend on the machine.
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${GATCHA_ROOT}/lib/aurora" show "HEAD:${file}"
+                  OUTPUT_FILE "${_aurora_copy}/${file}" COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND ${CMAKE_COMMAND} -E env "GIT_CEILING_DIRECTORIES=${CMAKE_BINARY_DIR}"
+                          "${GIT_EXECUTABLE}" -c core.autocrlf=false apply --verbose --whitespace=nowarn "${_patch}"
+                  WORKING_DIRECTORY "${_aurora_copy}" RESULT_VARIABLE _r ERROR_VARIABLE _e)
+  if (NOT _r EQUAL 0 OR _e MATCHES "Skipped")
+    message(FATAL_ERROR "${_patch} does not apply:\n${_e}")
+  endif ()
+  get_target_property(_sources ${target} SOURCES)
+  list(REMOVE_ITEM _sources "${file}" "${GATCHA_ROOT}/lib/aurora/${file}")
+  set_target_properties(${target} PROPERTIES SOURCES "${_sources}")
+  target_sources(${target} PRIVATE "${_aurora_copy}/${file}")
+  target_include_directories(${target} PRIVATE "${GATCHA_ROOT}/lib/aurora/${_folder}")
+endfunction()
+gatcha_patch_aurora(0001-parallel-pipelines.patch lib/gfx/pipeline_cache.cpp aurora_gx)
+gatcha_patch_aurora(0002-xbox-letters.patch lib/input/legacy.cpp aurora_pad)
 
 # --- GXRuntime: núcleo de CPU del módulo (third_party/GXRuntime, GPL-3.0-or-later) ------
-# El runtime solo necesita sus cabeceras (CPUState y la ABI del módulo). Las fuentes las compila
-# el módulo; aquí se compilan también como comprobación de la copia en cada plataforma.
+# The library of translated code (runtime/module) has its own copy; the runtime uses the few functions
+# that read and write special registers. Compiled with the same options in both.
 add_library(gxruntime_headers INTERFACE)
 target_include_directories(gxruntime_headers INTERFACE third_party/GXRuntime/include)
 
-add_library(gxruntime_check STATIC
+add_library(gxruntime STATIC
   third_party/GXRuntime/src/core/cpu.c
   third_party/GXRuntime/src/core/cpu_exception.c
   third_party/GXRuntime/src/core/cpu_interpreter.c
   third_party/GXRuntime/src/core/cpu_interpreter_float.c
   third_party/GXRuntime/src/core/cpu_interpreter_integer.c
   third_party/GXRuntime/src/core/cpu_interpreter_table.c)
-target_include_directories(gxruntime_check PRIVATE third_party/GXRuntime/include third_party/GXRuntime/src)
-target_link_libraries(gxruntime_check PUBLIC gxruntime_headers)
+target_include_directories(gxruntime PRIVATE third_party/GXRuntime/include third_party/GXRuntime/src)
+target_link_libraries(gxruntime PUBLIC gxruntime_headers)
 # Como en el módulo de GameCube (docs/RUNTIME-NATIVO.md, 16.3: parche 0001)
-target_compile_definitions(gxruntime_check PRIVATE DOLRECOMP_CPU_GEKKO DOLRECOMP_NO_MEM_WRITE_JOURNAL)
+target_compile_definitions(gxruntime PRIVATE DOLRECOMP_NO_MEM_WRITE_JOURNAL)
 
 # --- Disco con nod -------------------------------------------------------------------------
 # nod llega con aurora (paquete precompilado); aurora::dvd lo enlaza en su interfaz.
@@ -88,22 +93,18 @@ target_link_libraries(gatcha-dol PRIVATE gatcha_disc)
 # For each version of the game:
 # 1. DolRecomp with the patches of patches/DolRecomp/ (cmake/DolRecompPatched.cmake).
 # 2. gatcha-dol takes main.dol from the disc; DolRecomp translates it to C with its entry points.
-# 3. runtime/module compiles it (ExternalProject: the list of chunks is known after step 2).
-# Everything stays in the build folder; nothing of the game goes into the repository.
+# 3. runtime/module compiles it into code-en or code-ja, the library that the runtime loads
+#    (ExternalProject: the list of chunks is known after step 2).
+# Everything stays in the build folder; nothing of the game goes into the repository nor in a release.
+# Without the discs the build has no game code, and the program makes it by itself the first time
+# (runtime/src/codebuild.hpp): this is what tools/win/release.sh packs.
 set(GATCHA_ISO "" CACHE FILEPATH "Disc image of Gotcha Force USA (GG4E08)")
 set(GATCHA_ISO_JP "" CACHE FILEPATH "Disc image of Gotcha Force Japan (GG4J08)")
-if (GATCHA_ISO OR GATCHA_ISO_JP)
-  include(cmake/DolRecompPatched.cmake)
-endif ()
+include(cmake/DolRecompPatched.cmake)
 cmake_host_system_information(RESULT GATCHA_CORES QUERY NUMBER_OF_LOGICAL_CORES)
 
-# <id>_module (static library with the translated code) and <id>_hooks (sdk_hooks.inc).
-function(gatcha_game_code id iso hooks)
-  if (NOT EXISTS "${iso}")
-    message(FATAL_ERROR "No such disc image: ${iso}")
-  endif ()
-  set(_gen "${CMAKE_BINARY_DIR}/${id}")
-  # The same list goes to DolRecomp (--entry-hooks) and to the runtime (table with name and step).
+# sdk_hooks.inc: the same list goes to DolRecomp (--entry-hooks) and to the runtime (name and step).
+function(gatcha_hooks id hooks)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hooks}")
   file(STRINGS "${hooks}" _lines REGEX "^[0-9A-F]+ ")
   set(_inc "")
@@ -113,8 +114,15 @@ function(gatcha_game_code id iso hooks)
     endif ()
     string(APPEND _inc "{0x${CMAKE_MATCH_1}u, \"${CMAKE_MATCH_2}\", ${CMAKE_MATCH_3}},\n")
   endforeach ()
-  file(CONFIGURE OUTPUT "${_gen}/include/sdk_hooks.inc" CONTENT "${_inc}")
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/${id}/include/sdk_hooks.inc" CONTENT "${_inc}")
+endfunction()
 
+# <id>_code: code-<language> next to the program.
+function(gatcha_game_code language id iso hooks)
+  if (NOT EXISTS "${iso}")
+    message(FATAL_ERROR "No such disc image: ${iso}")
+  endif ()
+  set(_gen "${CMAKE_BINARY_DIR}/${id}")
   add_custom_command(
     OUTPUT "${_gen}/generated.stamp"
     COMMAND gatcha-dol "${iso}" "${_gen}/dol"
@@ -129,8 +137,7 @@ function(gatcha_game_code id iso hooks)
     USES_TERMINAL VERBATIM)
   add_custom_target(${id}_generate DEPENDS "${_gen}/generated.stamp")
 
-  set(_lib "${_gen}/module-build/${CMAKE_STATIC_LIBRARY_PREFIX}gg4e08_module${CMAKE_STATIC_LIBRARY_SUFFIX}")
-  ExternalProject_Add(${id}_module_build
+  ExternalProject_Add(${id}_code
     SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/module"
     BINARY_DIR "${_gen}/module-build"
     CMAKE_ARGS
@@ -139,17 +146,13 @@ function(gatcha_game_code id iso hooks)
       -DGENERATED_DIR=${_gen}/dolrecomp-output/generated
       -DDOL_INFO_DIR=${_gen}/dol
       -DGXRUNTIME_DIR=${CMAKE_CURRENT_SOURCE_DIR}/third_party/GXRuntime
+      -DCODE_NAME=code-${language}
+      -DCODE_DIR=${CMAKE_BINARY_DIR}
     INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${_lib}"
     DEPENDS ${id}_generate
     BUILD_ALWAYS ON
     USES_TERMINAL_BUILD ON)
-  add_library(${id}_module STATIC IMPORTED GLOBAL)
-  set_target_properties(${id}_module PROPERTIES IMPORTED_LOCATION "${_lib}")
-  add_dependencies(${id}_module ${id}_module_build)
-  if (NOT WIN32)
-    set_property(TARGET ${id}_module PROPERTY INTERFACE_LINK_LIBRARIES m)
-  endif ()
+  add_dependencies(gatcha-launcher ${id}_code)
 endfunction()
 
 # --- Fuente del sistema (docs/RUNTIME-NATIVO.md, 17.16) ----------------------------------
@@ -180,9 +183,9 @@ add_custom_command(
   VERBATIM)
 add_custom_target(gatcha_font ALL DEPENDS "${CMAKE_BINARY_DIR}/font_ansi.bin")
 
-# --- The game: one library per version, and the launcher that loads one ------------------
+# --- The runtime: one library per version of the game, and the launcher that loads one ----
 include("${GATCHA_ROOT}/lib/aurora/cmake/AuroraCopyRuntimeDLLs.cmake")
-set(GATCHA_SOURCES src/main.cpp src/guest.cpp src/gamedata.cpp src/settings.cpp src/menu.cpp src/interpolate.cpp src/audio_out.cpp
+set(GATCHA_SOURCES src/main.cpp src/codebuild.cpp src/langpack.cpp src/guest.cpp src/gamedata.cpp src/settings.cpp src/menu.cpp src/interpolate.cpp src/audio_out.cpp
   src/gxbridge.cpp src/sdk/format.cpp src/sdk/os.cpp src/sdk/exi.cpp src/sdk/si.cpp src/sdk/alarm.cpp src/sdk/dvd.cpp
   src/sdk/context.cpp src/sdk/gx.cpp src/sdk/vi.cpp src/sdk/audio.cpp src/ax/mixer.cpp src/sdk/pad.cpp src/sdk/card.cpp
   src/sdk/table.cpp)
@@ -206,10 +209,10 @@ aurora_copy_runtime_dlls(gatcha-launcher)
 aurora_copy_runtime_dlls(gatcha-dol)
 
 function(gatcha_game language id iso hooks japan)
-  gatcha_game_code(${id} "${iso}" "${hooks}")
+  gatcha_hooks(${id} "${hooks}")
   add_library(gatcha-${language} SHARED ${GATCHA_SOURCES})
-  target_link_libraries(gatcha-${language} PRIVATE aurora::core aurora::gx aurora::pad aurora::vi gxruntime_headers
-    gatcha_disc imgui ${id}_module)
+  target_link_libraries(gatcha-${language} PRIVATE aurora::core aurora::gx aurora::pad aurora::vi gxruntime
+    gatcha_disc imgui)
   target_include_directories(gatcha-${language} PRIVATE module "${CMAKE_BINARY_DIR}/${id}/include")
   target_compile_definitions(gatcha-${language} PRIVATE GATCHA_JAPAN=${japan})
   if (MINGW)
@@ -223,10 +226,9 @@ function(gatcha_game language id iso hooks japan)
   endif ()
   aurora_copy_runtime_dlls(gatcha-${language})
   add_dependencies(gatcha-launcher gatcha-${language})
+  if (iso)
+    gatcha_game_code(${language} ${id} "${iso}" "${hooks}")
+  endif ()
 endfunction()
-if (GATCHA_ISO)
-  gatcha_game(en gg4e08 "${GATCHA_ISO}" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/GG4E08-hooks.txt" 0)
-endif ()
-if (GATCHA_ISO_JP)
-  gatcha_game(ja gg4j08 "${GATCHA_ISO_JP}" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/GG4J08-hooks.txt" 1)
-endif ()
+gatcha_game(en gg4e08 "${GATCHA_ISO}" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/GG4E08-hooks.txt" 0)
+gatcha_game(ja gg4j08 "${GATCHA_ISO_JP}" "${CMAKE_CURRENT_SOURCE_DIR}/sdk/GG4J08-hooks.txt" 1)

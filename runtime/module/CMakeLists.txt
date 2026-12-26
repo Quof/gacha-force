@@ -8,6 +8,8 @@ project(gg4e08_module C)
 set(GENERATED_DIR "" CACHE PATH "Carpeta generated/ de DolRecomp")
 set(DOL_INFO_DIR "" CACHE PATH "Carpeta con dol_info.h (gatcha-dol)")
 set(GXRUNTIME_DIR "" CACHE PATH "runtime/third_party/GXRuntime")
+set(CODE_NAME "code-en" CACHE STRING "Name of the library")
+set(CODE_DIR "${CMAKE_BINARY_DIR}" CACHE PATH "Where it goes")
 foreach (_v GENERATED_DIR DOL_INFO_DIR GXRUNTIME_DIR)
   if (NOT IS_DIRECTORY "${${_v}}")
     message(FATAL_ERROR "${_v} no es una carpeta: '${${_v}}'")
@@ -22,7 +24,7 @@ if (_n EQUAL 0)
 endif ()
 message(STATUS "gg4e08: ${_n} chunks")
 
-add_library(gg4e08_module STATIC
+add_library(gg4e08_module SHARED
   ${_chunks}
   module_glue.c
   ${GXRUNTIME_DIR}/src/core/cpu.c
@@ -31,6 +33,13 @@ add_library(gg4e08_module STATIC
   ${GXRUNTIME_DIR}/src/core/cpu_interpreter_float.c
   ${GXRUNTIME_DIR}/src/core/cpu_interpreter_integer.c
   ${GXRUNTIME_DIR}/src/core/cpu_interpreter_table.c)
+set_target_properties(gg4e08_module PROPERTIES OUTPUT_NAME "${CODE_NAME}" PREFIX "" C_VISIBILITY_PRESET hidden
+  RUNTIME_OUTPUT_DIRECTORY "${CODE_DIR}" LIBRARY_OUTPUT_DIRECTORY "${CODE_DIR}")
+if (MINGW)
+  target_link_options(gg4e08_module PRIVATE -static -s)
+elseif (NOT WIN32)
+  target_link_libraries(gg4e08_module PRIVATE m)
+endif ()
 target_include_directories(gg4e08_module PRIVATE
   "${GENERATED_DIR}" "${DOL_INFO_DIR}" "${GXRUNTIME_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}")
 # Mismas opciones que la release de ModernGekko (src/gatcha-force/main.cpp, build.ninja), para

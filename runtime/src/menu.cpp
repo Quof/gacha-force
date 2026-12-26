@@ -1,5 +1,6 @@
 // The F1 menu (Dear ImGui, drawn by aurora over the game). In the language of the texts.
 #include "app.hpp"
+#include "langpack.hpp"
 #include "region.hpp"
 
 #include <aurora/aurora.h>
@@ -15,7 +16,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <optional>
+#include <thread>
 
 namespace gatcha {
 namespace {
@@ -165,14 +168,40 @@ void sound_page(App& app) {
 
 // ---- Language ----
 
+std::unique_ptr<Progress> g_packs;  // language packs being made, or just made
+
+// With the disc of the other version, once, both languages are in the lang folder for good.
+void add_language(App& app) {
+  if (g_packs && g_packs->finished && g_packs->ok)
+    return;
+  if (g_packs && !g_packs->finished) {
+    ImGui::ProgressBar(float(g_packs->done) / float(std::max(1, g_packs->total.load())), {-1, 0},
+                       T("Copying the other language...", "もう一方の言語をコピー中..."));
+    return;
+  }
+  note(T("To add the other language, choose a disc image of the other version (Japan or USA). It is only needed once and takes 400 MB.",
+         "もう一方の言語を追加するには、もう一方の版 (アメリカ版か日本版) のディスクイメージを選んでください。必要なのは一度だけで、400 MB使います。"));
+  if (ImGui::Button(T("Add the other language...", "もう一方の言語を追加..."))) {
+    if (const std::string other = App::ask_for_disc(); !other.empty()) {
+      g_packs = std::make_unique<Progress>();
+      std::thread([p = g_packs.get(), one = app.disc_path, other, folder = app.packs] {
+        make_language_packs(one, other, folder, *p);
+      }).detach();
+    }
+  }
+  if (g_packs && g_packs->finished && !g_packs->ok)
+    ImGui::TextWrapped("%s", g_packs->error().c_str());
+}
+
 void language_page(App& app) {
   Settings& s = app.settings;
+  const bool added = g_packs && g_packs->finished && g_packs->ok;
   if (g_text_choice.empty())
     g_text_choice = region::kLanguage;
   const char* japanese = g_has_japanese ? "日本語 (Japanese)" : "Japanese";
   heading(T("Texts and menus", "テキストとメニュー"));
   const auto text = [&](const char* name, const char* code, GameData::Language l) {
-    ImGui::BeginDisabled(!app.data->text_available(l));
+    ImGui::BeginDisabled(!app.data->text_available(l) && !added);
     if (ImGui::RadioButton((std::string(name) + "##text").c_str(), g_text_choice == code))
       g_text_choice = code;
     ImGui::EndDisabled();
@@ -214,7 +243,7 @@ void language_page(App& app) {
   }
   note(T("Changes at once, from the next line spoken.", "次のセリフからすぐに切り替わります。"));
   if (!app.data->text_available(GameData::kEnglish) || !app.data->text_available(GameData::kJapanese))
-    note(T("The other language needs its pack in the lang folder.", "もう一方の言語にはlangフォルダーの言語パックが必要です。"));
+    add_language(app);
 }
 
 // ---- Controls ----

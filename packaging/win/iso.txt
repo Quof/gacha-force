@@ -1,0 +1,2 @@
+Put your own Gotcha Force disc image in this folder: the USA or the Japanese version, as .iso or .rvz.
+Any file name will do. If you have a .7z or .zip, extract it first.

@@ -1,5 +1,7 @@
 # Gotcha Force for Windows
 
+![G Red at the start of a battle: "Defeat enemy Gotcha Borgs!"](docs/images/battle-start.webp)
+
 An unofficial native Windows version of *Gotcha Force* (Capcom, GameCube, 2003), made by static recompilation.
 It is built on [Crosus97/gatcha-force](https://github.com/Crosus97/gatcha-force), whose native runtime does most of
 the work; this project adds a playable Windows build on top of it.
@@ -17,6 +19,8 @@ the work; this project adds a playable Windows build on top of it.
 
 Windows may warn that it does not know the program, because it is not signed. It needs 64-bit Windows 10 or 11 and
 a graphics card with DirectX 12.
+
+![G Red in the middle of an attack, seen from above](docs/images/attack.webp)
 
 ## What it adds
 

@@ -31,7 +31,8 @@ constexpr const char *kLibrary = ".so", *kProgram = "";
 
 // Runs a program in `base`, without a window, and waits. All its paths are relative to `base`: that one
 // may have any character, and not all the tools could open it.
-bool run_tool(const std::string& base, const std::vector<std::string>& args, std::string& output) {
+// Stops it if the player cancels.
+bool run_tool(const std::string& base, const std::vector<std::string>& args, std::string& output, const Progress& progress) {
   std::vector<const char*> list;
   const std::string program = base + args[0];
   list.push_back(program.c_str());
@@ -50,11 +51,18 @@ bool run_tool(const std::string& base, const std::vector<std::string>& args, std
     output = SDL_GetError();
     return false;
   }
-  size_t size = 0;
   int code = -1;
-  if (void* data = SDL_ReadProcess(process, &size, &code)) {
-    output.assign(static_cast<const char*>(data), size);
-    SDL_free(data);
+  SDL_IOStream* const messages = SDL_GetProcessOutput(process);  // does not wait
+  for (bool ended = false; !ended;) {
+    if (progress.cancel)
+      SDL_KillProcess(process, true);
+    ended = SDL_WaitProcess(process, false, &code);
+    char part[4096];
+    size_t n = 0;
+    while (messages && (n = SDL_ReadIO(messages, part, sizeof part)) > 0)
+      output.append(part, n);
+    if (!ended)
+      SDL_Delay(5);
   }
   SDL_DestroyProcess(process);
   return code == 0;
@@ -116,10 +124,11 @@ void build_code(const std::string& base, const std::string& language, std::span<
   std::string output;
   if (!run_tool(base, {tools + "dolrecomp" + kProgram, "-j" + std::to_string(cores), "--backend=c", "--cpu", "gekko", "--gamecube",
                        "--c-direct-calls", "--entry-hooks", tools + "hooks-" + language + ".txt", work + "/dol/main.dol", work + "/out"},
-                output))
+                output, progress))
     return finish(false, "The code of the disc could not be translated.\n\n" + last_lines(output));
 
   // 2. The C, in as many programs at a time as the computer can take.
+  // -O1 takes half the time of -O2 or -O3 and the game, 8 % more (at more than ten times its speed).
   std::vector<std::string> sources{tools + "module/module_glue.c"};
   for (const char* f : {"cpu", "cpu_exception", "cpu_interpreter", "cpu_interpreter_float", "cpu_interpreter_integer", "cpu_interpreter_table"})
     sources.push_back(tools + "module/GXRuntime/src/core/" + f + ".c");
@@ -134,7 +143,7 @@ void build_code(const std::string& base, const std::string& language, std::span<
   sources.insert(sources.end(), chunks.begin(), chunks.end());
   progress.total = int(sources.size()) + 1;
   const std::vector<std::string> compile = {
-      tools + "toolchain/bin/clang-23" + kProgram, "-O2", "-DNDEBUG", "-DDOLRECOMP_NO_MEM_WRITE_JOURNAL",
+      tools + "toolchain/bin/clang-23" + kProgram, "-O1", "-DNDEBUG", "-DDOLRECOMP_NO_MEM_WRITE_JOURNAL",
       "-DDOLRECOMP_CPU_HEADER=\"core/cpu.h\"", "-ffp-contract=off", "-fno-fast-math", "-w", "-I" + generated, "-I" + work + "/dol",
       "-I" + tools + "module/GXRuntime/include", "-I" + tools + "module/GXRuntime/src", "-I" + tools + "module"};
   std::atomic<size_t> next{0};
@@ -147,7 +156,7 @@ void build_code(const std::string& base, const std::string& language, std::span<
         auto args = compile;
         args.insert(args.end(), {"-c", sources[i], "-o", work + "/obj/" + std::to_string(i) + ".o"});
         std::string messages;
-        if (!run_tool(base, args, messages))
+        if (!run_tool(base, args, messages, progress))
           progress.fail("The code of the game could not be compiled (" + sources[i] + ").\n\n" + last_lines(messages));
         ++progress.done;
       }
@@ -165,7 +174,7 @@ void build_code(const std::string& base, const std::string& language, std::span<
   }
   const std::string library = "code-" + language + kLibrary;
   if (!run_tool(base, {tools + "toolchain/bin/clang-23" + kProgram, "-shared", "-static", "-s", "-o", work + "/" + library, "@" + work + "/objects.txt"},
-                output))
+                output, progress))
     return finish(false, "The code of the game could not be linked.\n\n" + last_lines(output));
   fs::rename(root / work / library, root / library, ec);
   if (ec)

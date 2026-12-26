@@ -43,16 +43,23 @@ cat > "$t/a.c" <<'C'
 #include <string.h>
 __declspec(dllexport) double f(double a, double b) { printf("%f", a); void* p = calloc(1, 9); free(p); return fma(a, b, a) + fmod(a, b) + ldexp(floor(a), 2); }
 C
-(cd "$t" && clang-23 -O2 -c a.c -o a.o -MD -MF a.d && clang-23 -shared -static -s -o a.dll a.o -Wl,--trace > trace.txt)
-root=$(cygpath -m "$mingw" | tr 'A-Z' 'a-z')
-{ sed -e 's/\\ /\x01/g' -e 's/\\$//' "$t/a.d" | tr ' ' '\n' | tr '\001' ' '; sed 's/(.*//' "$t/trace.txt"; } | tr '\\' '/' | tr -d '\r' | sort -u |
-  while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    f=$(realpath -m "$(cygpath -u "$f")"); f=$(cygpath -m "$f")
-    case "$(printf %s "$f" | tr 'A-Z' 'a-z')" in "$root"/*) printf '%s\n' "${f:$((${#root} + 1))}" ;; esac
-  done | sort -u > "$t/files"
-[ "$(wc -l < "$t/files")" -gt 50 ] || { echo "the list of files of the compiler is too short"; exit 1; }
-while IFS= read -r f; do mkdir -p "$out/build/toolchain/$(dirname "$f")"; cp "$mingw/$f" "$out/build/toolchain/$f"; done < "$t/files"
+(cd "$t" && clang-23 -O2 -c a.c -o a.o -MD -MF a.d && clang-23 -shared -static -s -o a.dll a.o -Wl,--verbose > trace.txt 2>&1)
+python - "$(cygpath -m "$mingw")" "$(cygpath -m "$t")" "$(cygpath -m "$out/build/toolchain")" <<'P'
+import os, re, shutil, sys
+root, t, out = sys.argv[1:]
+root = os.path.realpath(root)
+names = open(t + "/a.d", encoding="utf-8").read().replace("\\\n", " ").replace("\\ ", "\1").split()
+names = [n.replace("\1", " ") for n in names]
+names += re.findall(r"^ld\.lld: Reading (.*?)\r?$", open(t + "/trace.txt", encoding="utf-8").read(), re.M)
+files = {os.path.realpath(n) for n in names if os.path.isfile(n)}
+files = [f for f in files if os.path.normcase(f).startswith(os.path.normcase(root) + os.sep)]
+if len(files) < 50:
+    sys.exit("the list of files of the compiler is too short")
+for f in files:
+    to = os.path.join(out, os.path.relpath(f, root))
+    os.makedirs(os.path.dirname(to), exist_ok=True)
+    shutil.copyfile(f, to)
+P
 
 # Licences
 cp "$repo/LICENSE" "$out/licenses/GatchaForce-GPL-3.0.txt"

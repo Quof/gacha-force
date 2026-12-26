@@ -1,3 +1,85 @@
+# Gotcha Force for Windows
+
+An unofficial native Windows version of *Gotcha Force* (Capcom, GameCube, 2003), made by static recompilation.
+It is a fork of [Crosus97/gatcha-force](https://github.com/Crosus97/gatcha-force), whose native runtime does most
+of the work; this fork adds a playable Windows build on top of it.
+
+**There is no game here, nor in the downloads.** You need your own disc image, USA (`GG4E08`) or Japanese
+(`GG4J08`), as an `.iso` or `.rvz` file.
+
+## How to play
+
+1. Download the zip from [Releases](https://github.com/Quof/gatcha-force/releases) and extract the whole folder
+   somewhere you can write to, like your documents.
+2. Put your disc image in its `iso` folder. Any file name will do.
+3. Open `Gatcha Force.exe`. The first time, it translates the game from your disc and builds it on your computer.
+   That takes from one to several minutes, depending on the processor, and is only done once.
+
+Windows may warn that it does not know the program, because it is not signed. It needs 64-bit Windows 10 or 11 and
+a graphics card with DirectX 12.
+
+## What it adds
+
+- **F1 menu**: controls, picture, sound, language, speed and saves, in English or Japanese.
+- Keyboard and gamepads (up to four), all buttons can be changed, vibration.
+- Internal resolution, antialiasing, texture filtering, full screen (F11), and widescreen that shows more at the sides.
+- 60 FPS as in the original. Higher rates add pictures in between: experimental, with some minor visual distortions.
+- English and Japanese texts and voices. With both discs, add the other language once from the menu; after that
+  either disc is enough, and voices change without starting again.
+- Saves in a memory card image that both languages share, with automatic backups.
+- Fast forward (hold Tab), game speed, skipping the logos.
+
+| GameCube | Xbox controller | Keyboard |
+|---|---|---|
+| Stick | Left stick | W A S D |
+| A, B, X, Y | A, B, X, Y | K or Space, J, L, I |
+| L, R | LT, RT | Q, E |
+| Z | RB | U |
+| START | Menu | Enter |
+| D-pad | D-pad | Arrow keys |
+| C stick | Right stick | Numeric pad 8 5 4 6 |
+
+## State
+
+Story battles, saves, both languages and the options above have been tried. Whole playthroughs, the later story and
+local multiplayer have had little or no testing: reports are welcome in Issues. Only Windows is tested in this fork.
+
+## Building it
+
+With [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), CMake 3.25, Ninja, Python and Git:
+
+```sh
+git clone --recurse-submodules=lib/aurora --recurse-submodules=lib/DolRecomp https://github.com/Quof/gatcha-force.git
+cd gatcha-force
+cmake -S runtime -B build/win-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+ninja -C build/win-mingw gatcha-launcher gatcha_dolrecomp
+tools/win/release.sh build/win-mingw <llvm-mingw folder> <output folder>
+```
+
+`-DGATCHA_ISO=<USA image>` and `-DGATCHA_ISO_JP=<Japanese image>` also build the game code, to develop without the
+first-launch step. Nothing of the game goes into the repository. The parts:
+
+- `runtime/launcher`: `Gatcha Force.exe`, which starts the runtime of the chosen language.
+- `runtime/src`: the runtime. `codebuild.cpp` makes the game code on the player's computer; `gamedata.cpp` puts
+  together the disc the game sees; `menu.cpp` is the F1 menu; `interpolate.cpp`, the pictures in between.
+- `runtime/region`, `tools/region`: from the addresses of the USA version to those of the Japanese one.
+- `patches`: changes to aurora and DolRecomp, applied to copies when configuring.
+
+## Credits and licence
+
+GPL-3.0-or-later (`LICENSE`). By [Crosus97](https://github.com/Crosus97/gatcha-force), with
+[DolRecomp](https://github.com/ExpansionPak/DolRecomp), [aurora](https://github.com/encounter/aurora),
+[Dawn](https://dawn.googlesource.com/dawn), [nod](https://github.com/encounter/nod),
+[SDL](https://libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui) and parts of
+[Dolphin](https://dolphin-emu.org); the whole list is in `packaging/win/THIRD-PARTY.md`. The Windows changes of this
+fork were written with Claude Code.
+
+*Gotcha Force* belongs to Capcom. This project has no relation with Capcom or Nintendo.
+
+---
+
+The original README of the project, in Spanish, follows. It describes its Linux and Steam Deck version.
+
 # Gatcha Force
 
 Port nativo no oficial de *Gotcha Force* (Capcom, GameCube, 2003) a PC mediante recompilación estática.

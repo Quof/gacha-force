@@ -30,8 +30,15 @@ else:
     sectors = np.asarray(disc[: len(disc) // 2048 * 2048]).reshape(-1, 2048)[:, :32].copy().view(np.uint64)
     known = np.concatenate([code, sectors.ravel()])
     # Values that any file has: a single repeated byte, or small numbers.
-    b = known.view(np.uint8).reshape(-1, 8)
-    known = np.unique(known[np.array([len(set(r)) >= 5 for r in b.tolist()])])
+    known = np.unique(known)
+    b = np.sort(known.view(np.uint8).reshape(-1, 8), axis=1)
+    known = known[(np.diff(b.astype(np.int16), axis=1) != 0).sum(axis=1) >= 4]
+    # Nor tables that count (1, 2, 3...), which most libraries have.
+    counts = np.zeros(len(known), dtype=bool)
+    for kind, wide in (("u1", np.int32), (">u2", np.int32), ("<u2", np.int32)):
+        step = np.diff(known.view(np.uint8).reshape(-1, 8).copy().view(kind).astype(wide), axis=1)
+        counts |= (step == step[:, :1]).sum(axis=1) >= step.shape[1] - (kind == "u1")
+    known = known[~counts]
     print(f"comparing with {len(known)} pieces of the disc")
     # A table of bits first: most of the bytes of the release are discarded with it.
     bits = 26
@@ -40,19 +47,21 @@ else:
     table[mix(known)] = True
     for f in files:
         data = np.fromfile(f, dtype=np.uint8)
+        found = {}  # 32 bytes in a row that are in the disc
         for shift in range(8):
             part = data[shift:]
-            v = part[: len(part) // 8 * 8].view(np.uint64) if shift == 0 else part[: len(part) // 8 * 8].copy().view(np.uint64)
+            v = part[: len(part) // 8 * 8].copy().view(np.uint64)
             at = np.nonzero(table[mix(v)])[0]
-            at = at[np.isin(v[at], known)]
-            if len(at) < 4:
-                continue
-            run = np.nonzero((at[3:] - at[:-3]) == 3)[0]  # 32 bytes in a row
-            if len(run):
-                p = int(at[run[0]]) * 8 + shift
-                text = bytes(data[p:p + 32])
-                print(f"  {f}: {len(run)} matches, the first at {p:#x}: {text!r}")
-                if len(run) > 8:
-                    bad.append(f"{len(run)} pieces of the disc in {f}")
+            at = at[known[np.minimum(np.searchsorted(known, v[at]), len(known) - 1)] == v[at]]
+            if len(at) >= 4:
+                for i in at[:-3][at[3:] - at[:-3] == 3]:
+                    p = int(i) * 8 + shift
+                    found[bytes(data[p:p + 32])] = p
+        # A sentence of the SDK that aurora has too is a few; anything taken from the game, thousands.
+        if found:
+            text, p = next(iter(found.items()))
+            print(f"  {f}: {len(found)} matches, one at {p:#x}: {text!r}")
+        if len(found) > 100:
+            bad.append(f"{len(found)} pieces of the disc in {f}")
 print("\n".join(bad) if bad else f"nothing of the game in {len(files)} files")
 sys.exit(1 if bad else 0)

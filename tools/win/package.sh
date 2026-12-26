@@ -6,7 +6,7 @@
 set -eu
 build=$1 out=$2 packs=$3 cache=${4:-}
 mkdir -p "$out/licenses" "$out/lang"
-cp "$build/Gatcha Force.exe" "$out/"
+cp "$build/Gotcha Force.exe" "$out/"
 for l in en ja; do
   llvm-strip -o "$out/gatcha-$l.dll" "$build/gatcha-$l.dll"
   cmp -s "$packs/$l.gfpack" "$out/lang/$l.gfpack" || cp "$packs/$l.gfpack" "$out/lang/"

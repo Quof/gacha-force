@@ -11,7 +11,7 @@ mkdir -p "$out/licenses" "$out/iso" "$out/build/module/GXRuntime" "$out/build/to
 export PATH="$mingw/bin:$PATH"
 
 # The program
-for f in "Gatcha Force.exe" gatcha-en.dll gatcha-ja.dll; do llvm-strip -o "$out/$f" "$build/$f"; done
+for f in "Gotcha Force.exe" gatcha-en.dll gatcha-ja.dll; do llvm-strip -o "$out/$f" "$build/$f"; done
 for f in SDL3 nod webgpu_dawn dxcompiler dxil png16 zlib1; do cp "$build/$f.dll" "$out/"; done
 cp "$build/font_ansi.bin" "$out/"
 cp "$repo/packaging/win/README.txt" "$out/"

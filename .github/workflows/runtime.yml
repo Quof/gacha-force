@@ -2,11 +2,9 @@
 # M0 no carga el juego. Solo se inicializa el submódulo lib/aurora.
 name: runtime
 
+# Only by hand: these are the compilers of the original project (MSVC, clang-cl and Linux), which this version
+# has not been adapted to yet. The Windows build here is made with llvm-mingw (README.md, "Building it").
 on:
-  push:
-    paths: ['runtime/**', 'lib/aurora', 'tools/win/build.ps1', '.github/workflows/runtime.yml']
-  pull_request:
-    paths: ['runtime/**', 'lib/aurora', 'tools/win/build.ps1', '.github/workflows/runtime.yml']
   workflow_dispatch:
 
 jobs:

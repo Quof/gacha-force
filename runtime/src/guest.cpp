@@ -1583,7 +1583,7 @@ void Guest::stop(const std::string& reason) {
 #if defined(_WIN32)
   if (show_errors)
     MessageBoxA(nullptr, ("The game had to stop. Your last save is safe.\n\nDetails are in log.txt, next to the game:\n" + reason).c_str(),
-                "Gatcha Force", MB_OK | MB_ICONERROR);
+                "Gotcha Force", MB_OK | MB_ICONERROR);
 #endif
   end_process(3);
 }

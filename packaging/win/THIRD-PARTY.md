@@ -9,7 +9,7 @@ https://github.com/Crosus97/gatcha-force. How each part is built is in `runtime/
 
 | Component | Files | Licence | Source |
 |---|---|---|---|
-| Gatcha Force | `Gatcha Force.exe`, `gatcha-en.dll`, `gatcha-ja.dll`, `build/module/`, `build/hooks-*.txt` | GPL-3.0-or-later | https://github.com/Quof/gacha-force |
+| Gatcha Force | `Gotcha Force.exe`, `gatcha-en.dll`, `gatcha-ja.dll`, `build/module/`, `build/hooks-*.txt` | GPL-3.0-or-later | https://github.com/Quof/gacha-force |
 | GXRuntime (RecompCore, with patches) | `build/module/GXRuntime/` and the two libraries | GPL-3.0-or-later | https://github.com/ExpansionPak/RecompCore, `patches/DolRecomp/` |
 | DolRecomp (with patches) | `build/dolrecomp.exe` | GPL-3.0 | https://github.com/ExpansionPak/DolRecomp, `patches/DolRecomp/` |
 | Dolphin (sound mixing sums, adapted) | the two libraries | GPL-2.0-or-later | https://github.com/dolphin-emu/dolphin |

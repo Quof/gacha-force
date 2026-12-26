@@ -12,7 +12,7 @@ the work; this project adds a playable Windows build on top of it.
 1. Download the zip from [Releases](https://github.com/Quof/gacha-force/releases) and extract the whole folder
    somewhere you can write to, like your documents.
 2. Put your disc image in its `iso` folder. Any file name will do.
-3. Open `Gatcha Force.exe`. The first time, it translates the game from your disc and builds it on your computer.
+3. Open `Gotcha Force.exe`. The first time, it translates the game from your disc and builds it on your computer.
    That takes from one to several minutes, depending on the processor, and is only done once.
 
 Windows may warn that it does not know the program, because it is not signed. It needs 64-bit Windows 10 or 11 and
@@ -59,7 +59,7 @@ tools/win/release.sh build/win-mingw <llvm-mingw folder> <output folder>
 `-DGATCHA_ISO=<USA image>` and `-DGATCHA_ISO_JP=<Japanese image>` also build the game code, to develop without the
 first-launch step. Nothing of the game goes into the repository. The parts:
 
-- `runtime/launcher`: `Gatcha Force.exe`, which starts the runtime of the chosen language.
+- `runtime/launcher`: `Gotcha Force.exe`, which starts the runtime of the chosen language.
 - `runtime/src`: the runtime. `codebuild.cpp` makes the game code on the player's computer; `gamedata.cpp` puts
   together the disc the game sees; `menu.cpp` is the F1 menu; `interpolate.cpp`, the pictures in between.
 - `runtime/region`, `tools/region`: from the addresses of the USA version to those of the Japanese one.

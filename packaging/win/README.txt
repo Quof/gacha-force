@@ -7,7 +7,7 @@ USA or Japanese version, as an .iso or .rvz file.
 HOW TO PLAY
 1. Extract the whole folder somewhere you can write to, like your documents (not Program Files).
 2. Put your disc image in the "iso" folder. Any file name will do.
-3. Open "Gatcha Force.exe".
+3. Open "Gotcha Force.exe".
 
 The first time, the program translates the game from your disc and builds it for your computer. It takes from
 one to several minutes and about 900 MB of free space while it works, and it is done only once. After that,

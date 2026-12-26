@@ -5,7 +5,7 @@
 // apploader do and runs the translated code in its own thread. The window, aurora, the controllers and
 // the F1 menu stay in this one.
 //
-// Usage: "Gatcha Force" [disc image] [options]
+// Usage: "Gotcha Force" [disc image] [options]
 //   --iso FILE        disc image, USA or Japan (default: found next to the program, or asked for)
 //   --language en|ja  version to run (default: the one chosen in the menu)
 //   --packs FOLDER    language packs (default: lang/ next to the program)

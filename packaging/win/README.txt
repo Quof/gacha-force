@@ -43,6 +43,6 @@ YOUR FILES
 THANKS
 This is based on gatcha-force by Crosus97 (https://github.com/Crosus97/gatcha-force), with DolRecomp, aurora
 and many other free projects: see the licenses folder. The source code of this version is at
-https://github.com/Quof/gatcha-force-windows, under the GPL-3.0 licence.
+https://github.com/Quof/gacha-force, under the GPL-3.0 licence.
 
 Gotcha Force is a trademark of Capcom. This project has no relation with Capcom or Nintendo.

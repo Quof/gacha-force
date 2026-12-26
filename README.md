@@ -9,7 +9,7 @@ the work; this project adds a playable Windows build on top of it.
 
 ## How to play
 
-1. Download the zip from [Releases](https://github.com/Quof/gatcha-force-windows/releases) and extract the whole folder
+1. Download the zip from [Releases](https://github.com/Quof/gacha-force/releases) and extract the whole folder
    somewhere you can write to, like your documents.
 2. Put your disc image in its `iso` folder. Any file name will do.
 3. Open `Gatcha Force.exe`. The first time, it translates the game from your disc and builds it on your computer.
@@ -49,8 +49,8 @@ local multiplayer have had little or no testing: reports are welcome in Issues. 
 With [llvm-mingw](https://github.com/mstorsjo/llvm-mingw), CMake 3.25, Ninja, Python and Git:
 
 ```sh
-git clone --recurse-submodules=lib/aurora --recurse-submodules=lib/DolRecomp https://github.com/Quof/gatcha-force-windows.git
-cd gatcha-force-windows
+git clone --recurse-submodules=lib/aurora --recurse-submodules=lib/DolRecomp https://github.com/Quof/gacha-force.git
+cd gacha-force
 cmake -S runtime -B build/win-mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 ninja -C build/win-mingw gatcha-launcher gatcha_dolrecomp
 tools/win/release.sh build/win-mingw <llvm-mingw folder> <output folder>

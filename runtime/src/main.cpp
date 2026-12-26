@@ -18,6 +18,7 @@
 //   --guion TEXT      presses: N:BUTTONS[:LENGTH],... (in calls to PADRead, one per frame)
 //   --semilla N       fixes the game's randomness, to repeat a demo
 //   --avance N        no waits nor vsync until frame N
+//   --clock-start N   as if the console had been on for N seconds, to test long sessions
 //   --test-background takes keys and gamepads without being the active window
 //   --step-at N       from frame N, picture by picture (with --test-background: see F9 and F10)
 //   --test-pad        a simulated gamepad that pushes A, the stick and a trigger in turns
@@ -459,6 +460,7 @@ int run(int argc, char* argv[]) {
   bool fullscreen = false, only_between = false, test_pad = false, test_background = false;
   int gx_dump_frames = 0;
   uint16_t seed = 0;
+  uint32_t clock_start = 0;
   long max_frames = -1, freeze_at = -1, stall_at = -1, stall_ms = 0, fast_until = 0, step_at = -1;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
@@ -473,6 +475,7 @@ int run(int argc, char* argv[]) {
     else if (a == "--fullscreen") fullscreen = true;
     else if (a == "--only-between") only_between = true;
     else if (a == "--test-pad") test_pad = true;
+    else if (a == "--clock-start" && more(1)) clock_start = uint32_t(number());
     else if (a == "--step-at" && more(1)) step_at = number();
     else if (a == "--test-background") test_background = true;
     else if (a == "--restarted") SDL_Delay(300);  // the previous one is closing
@@ -528,6 +531,7 @@ int run(int argc, char* argv[]) {
   guest.idle_sleep = idle_sleep;
   guest.dvd_test = dvd_test;
   guest.fpu_test = fpu_test;
+  guest.clock_start = clock_start;
   guest.gx().dump_dir = gx_dump_dir;
   guest.gx().dump_frames = gx_dump_frames;
 

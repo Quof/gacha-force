@@ -393,7 +393,10 @@ uint64_t Guest::timebase_now() const {
                                                                        tb_origin_).count();
   if (tb_speed_ != 1.0)
     return tb_at_origin_ + uint64_t(double(ns) * tb_speed_ * (kTimebaseHz / 1e9));
-  return tb_at_origin_ + uint64_t(ns) * kTimebaseHz / 1000000000ull;
+  // Seconds and the rest apart: ns * kTimebaseHz does not fit in 64 bits after 455 seconds, and the clock
+  // would go back to the start, with the game waiting for a retrace that never comes.
+  constexpr uint64_t kSecond = 1000000000ull;
+  return tb_at_origin_ + uint64_t(ns) / kSecond * kTimebaseHz + uint64_t(ns) % kSecond * kTimebaseHz / kSecond;
 }
 
 void Guest::set_timebase(uint64_t value) {
@@ -411,6 +414,7 @@ void Guest::run() {
   started_ = std::chrono::steady_clock::now();
   last_service_ = started_;
   set_timebase(0);
+  tb_origin_ -= std::chrono::seconds(clock_start);
   fast_ = fast_until > 0;
   std::printf("[gatcha] arranque en %08X\n", ctx_.pc);
   std::fflush(stdout);
@@ -1088,7 +1092,9 @@ void Guest::idle_wait(uint64_t now) {
     due.QuadPart = -std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(wait).count() / 100);
     SetWaitableTimer(static_cast<HANDLE>(wait_timer_), &due, 0, nullptr, nullptr, FALSE);
     const HANDLE handles[2] = {static_cast<HANDLE>(wait_timer_), static_cast<HANDLE>(wake_event_)};
-    WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+    // With a limit, in case the timer is late or lost: the loop looks at the clock again and goes on.
+    const auto limit = std::chrono::duration_cast<std::chrono::milliseconds>(wait).count() + 5;
+    WaitForMultipleObjects(2, handles, FALSE, DWORD(std::clamp<int64_t>(limit, 5, 1000)));
   } else
 #endif
   {

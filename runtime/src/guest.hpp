@@ -198,6 +198,7 @@ public:
   bool alarm_test = false;
   bool dvd_test = false;
   bool fpu_test = false;
+  uint32_t clock_start = 0;  // --clock-start: seconds that the clock of the console has been on
 
 private:
   static u64 on_external_read(CPUState* cpu, u32 ea, u8 size);
